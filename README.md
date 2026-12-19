@@ -113,15 +113,18 @@ bash scripts/verify-device.sh dist/config-stock.config
 4. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_DEBUG=n`,
    `CONFIG_KPM=n`, `CONFIG_KSU_SUSFS=n` (в `builtin` Kconfig `KSU_SUSFS` по
    умолчанию `y` — для этапа 2 её обязательно нужно выключать).
-5. Собирает и пакует zip (`stage2-sukisu`).
+5. Вычисляет `KSU_VERSION = 30000 + commits(main) - 4001` через GitHub API и
+   передаёт его в make явно (чтобы rate-limit внутри Makefile SukiSU не уронил
+   версию в fallback `13000` и она совпала с Manager).
+6. Собирает и пакует zip (`stage2-sukisu`).
 
 После прошивки:
 
 - Установите **SukiSU Nova Manager** (`com.sukisu.nova`) версии, соответствующей
   ядру: в логе сборки и в `dmesg` ядро печатает
-  `-- SukiSU-Nova version: <KSU_VERSION> [...]`. Manager берите из свежих
-  CI/Release-артефактов `SukiSU-Nova` (ветка `main`), версия считается как
-  `30000 + commits(main) - 4001`.
+  `-- SukiSU-Nova version: <KSU_VERSION> [...]`, а в `build-info.txt` пишется
+  `sukisu_version`. Manager берите из свежих CI/Release-артефактов
+  `SukiSU-Nova` (ветка `main`).
 - Проверьте: выдача root в Manager, `su` в терминале, `ksud`, монтирование
   модулей, App Profile, `adb root` (фича ADB Root), SELinux Enforcing, отсутствие
   регрессий железа и ошибок в `dmesg`.

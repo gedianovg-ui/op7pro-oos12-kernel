@@ -134,6 +134,27 @@ apply_sukisu() {
   ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-ksu-manual-hooks.patch" )
 }
 
+# SukiSU computes KSU_VERSION as 30000 + commits(main) - 4001, and the manager
+# APK has to be built from the same main revision. Resolve it explicitly so a
+# rate-limited GitHub API call inside the SukiSU Makefile cannot silently
+# downgrade the kernel to the 13000 fallback (and mismatch the manager).
+KSU_VERSION=""
+resolve_ksu_version() {
+  local api="https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits?sha=main&per_page=1"
+  local headers last_page
+  headers="$(curl -fsS --retry 3 --retry-delay 3 -D - -o /dev/null \
+    -H 'Accept: application/vnd.github+json' -H 'User-Agent: op7pro-kernel-builder' \
+    "$api" 2>/dev/null || true)"
+  last_page="$(printf '%s\n' "$headers" | tr -d '\r' | grep -i '^link:' | \
+    sed -n 's/.*[?&]page=\([0-9]*\)>; rel="last".*/\1/p' | head -n 1)"
+  if [ -z "$last_page" ]; then
+    return 1
+  fi
+  KSU_VERSION=$((30000 + last_page - 4001))
+  log "SukiSU main commits: $last_page -> KSU_VERSION=$KSU_VERSION"
+  return 0
+}
+
 # --- Kernel patches / config (stages 2 and 3) ----------------------------------
 apply_stage_patches() {
   case "$STAGE" in
@@ -212,6 +233,13 @@ build_kernel() {
   )
   if [ "$LOCALVERSION_OVERRIDE" != "auto" ]; then
     make_args+=(LOCALVERSION="$LOCALVERSION_OVERRIDE")
+  fi
+  if [ "$STAGE" != "stock" ]; then
+    if resolve_ksu_version; then
+      make_args+=(KSU_VERSION="$KSU_VERSION")
+    else
+      warn "Could not resolve SukiSU main commit count (GitHub API); KSU_VERSION falls back to the Makefile default and may not match the manager APK"
+    fi
   fi
 
   log "Toolchain check"
@@ -298,6 +326,12 @@ gcc_prebuilt_sha=${GCC_PREBUILT_SHA}
 anykernel3_sha=${AK3_SHA}
 zip=${zip_name}
 EOF
+  if [ "$STAGE" != "stock" ]; then
+    cat >> "$DIST_DIR/build-info.txt" <<EOF
+sukisu_sha=${SUKISU_SHA}
+sukisu_version=${KSU_VERSION:-unknown}
+EOF
+  fi
 
   cat > "$DIST_DIR/release-notes.md" <<EOF
 ## OnePlus 7 Pro (guacamole) — OxygenOS 12.1 kernel
