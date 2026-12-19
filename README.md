@@ -35,13 +35,16 @@ workflow укажите `localversion` = `auto` (или пустое значе�
 
 ## Как запустить сборку
 
-1. Создайте пустой репозиторий на GitHub и запушьте туда этот проект:
+1. Создайте пустой репозиторий на GitHub. Папка `op7pro-oos12-kernel` уже
+   инициализирована как git-репозиторий (ветка `main`):
    ```bash
-   git init && git add -A && git commit -m "OP7 Pro OOS 12.1 kernel build pipeline"
-   git branch -M main
+   cd op7pro-oos12-kernel
    git remote add origin git@github.com:<you>/<repo>.git
    git push -u origin main
    ```
+   Если `.git` не сохранился:
+   `git init -b main && git add -A && git commit -m "OP7 Pro OOS 12.1 kernel build pipeline"`,
+   затем `git remote add origin ...` и `git push -u origin main`.
 2. В репозитории: **Actions → Build kernel → Run workflow**.
    - `stage`: `stock` (этап 1) или `sukisu` (этап 2).
    - `localversion`: `+` (по умолчанию).
