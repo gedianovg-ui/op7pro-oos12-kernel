@@ -1,0 +1,6 @@
+# Keep shell scripts, patches and workflow files LF even when committed from Windows.
+* text=auto eol=lf
+*.sh text eol=lf
+*.patch text eol=lf
+*.yml text eol=lf
+*.md text eol=lf

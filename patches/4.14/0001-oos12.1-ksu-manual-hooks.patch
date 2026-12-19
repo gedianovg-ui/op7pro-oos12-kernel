@@ -1,0 +1,250 @@
+OnePlus 7 Pro (guacamole) OxygenOS 12.1 -- KernelSU / SukiSU-Nova 4.14 manual hooks
+=============================================================================
+
+Base tree : OnePlusOSS/android_kernel_oneplus_sm8150
+            commit 180d787684d5965be5145bcfbf666ed427b4ea18
+            branch oneplus/sm8150_s_12.1_op7pro (Linux 4.14.180, GM1911_11_H.40)
+Derived   : SukiSU-Nova/SukiSU_patch 4.14/ksu_hooks_4.14.patch
+            commit 4ee085a39e3c95e44c9cac7af040e83bf926e6fa
+Changes vs upstream hook patch:
+  - fs/exec.c: hook is placed after the IS_ERR(filename) check in
+    do_execveat_common(); the OOS tree has the full function here (no
+    __do_execve_file helper), and sucompat dereferences filename->name.
+  - fs/stat.c: hook moved from vfs_statx() to sys_newfstatat() and
+    sys_fstatat64() (SukiSU non-GKI guide); the upstream hunk depended on
+    SUSFS context that does not exist in the stock OOS tree.
+  - kernel/reboot.c: added ksu_handle_sys_reboot() supercall hook.
+  - fs/namespace.c: path_umount() placed right after SYSCALL_DEFINE2(umount).
+All hunks apply with --fuzz=0 to the base tree above.
+
+Apply from the kernel source root:
+  patch -p1 --fuzz=0 < patches/4.14/0001-oos12.1-ksu-manual-hooks.patch
+
+diff -ruN a/drivers/input/input.c b/drivers/input/input.c
+--- a/drivers/input/input.c	2026-12-20 02:45:15.895118400 +0300
++++ b/drivers/input/input.c	2026-12-20 02:45:16.729862300 +0300
+@@ -370,11 +370,21 @@
+ extern void __attribute__((weak)) oplus_sync_saupwk_event(unsigned int , unsigned int , int);
+ #endif /* OPLUS_FEATURE_SAUPWK */
+ 
++#ifdef CONFIG_KSU
++extern bool ksu_input_hook __read_mostly;
++extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
++#endif
++
+ static void input_handle_event(struct input_dev *dev,
+ 			       unsigned int type, unsigned int code, int value)
+ {
+ 	int disposition = input_get_disposition(dev, type, code, &value);
+ 
++#ifdef CONFIG_KSU
++	if (unlikely(ksu_input_hook))
++		ksu_handle_input_handle_event(&type, &code, &value);
++#endif
++
+ #ifdef OPLUS_FEATURE_SAUPWK
+ 	if(oplus_sync_saupwk_event)
+         oplus_sync_saupwk_event(type, code, value);
+diff -ruN a/fs/devpts/inode.c b/fs/devpts/inode.c
+--- a/fs/devpts/inode.c	2026-12-20 02:45:16.025269300 +0300
++++ b/fs/devpts/inode.c	2026-12-20 02:45:16.746581200 +0300
+@@ -608,8 +608,15 @@
+  *
+  * Returns whatever was passed as priv in devpts_pty_new for a given inode.
+  */
++#ifdef CONFIG_KSU
++extern int ksu_handle_devpts(struct inode *);
++#endif
++
+ void *devpts_get_priv(struct dentry *dentry)
+ {
++#ifdef CONFIG_KSU
++	ksu_handle_devpts(dentry->d_inode);
++#endif
+ 	if (dentry->d_sb->s_magic != DEVPTS_SUPER_MAGIC)
+ 		return NULL;
+ 	return dentry->d_fsdata;
+diff -ruN a/fs/exec.c b/fs/exec.c
+--- a/fs/exec.c	2026-12-20 02:45:15.488023100 +0300
++++ b/fs/exec.c	2026-12-20 02:46:22.568856400 +0300
+@@ -1700,6 +1700,13 @@
+ /*
+  * sys_execve() executes a new program.
+  */
++#ifdef CONFIG_KSU
++extern bool ksu_execveat_hook __read_mostly;
++extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,
++			void *envp, int *flags);
++extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
++				 void *argv, void *envp, int *flags);
++#endif
+ static int do_execveat_common(int fd, struct filename *filename,
+ 			      struct user_arg_ptr argv,
+ 			      struct user_arg_ptr envp,
+@@ -1714,6 +1721,13 @@
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+ 
++#ifdef CONFIG_KSU
++	if (unlikely(ksu_execveat_hook))
++		ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++	else
++		ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
++#endif
++
+ 	/*
+ 	 * We move the actual failure in case of RLIMIT_NPROC excess from
+ 	 * set*uid() to execve() because too many poorly written programs
+diff -ruN a/fs/namespace.c b/fs/namespace.c
+--- a/fs/namespace.c	2026-12-20 02:45:16.186584800 +0300
++++ b/fs/namespace.c	2026-12-20 02:45:16.765380400 +0300
+@@ -1811,6 +1811,40 @@
+ 	return retval;
+ }
+ 
++static int can_umount(const struct path *path, int flags)
++{
++	struct mount *mnt = real_mount(path->mnt);
++
++	if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
++		return -EINVAL;
++	if (!may_mount())
++		return -EPERM;
++	if (path->dentry != path->mnt->mnt_root)
++		return -EINVAL;
++	if (!check_mnt(mnt))
++		return -EINVAL;
++	if (mnt->mnt.mnt_flags & MNT_LOCKED) /* Check optimistically */
++		return -EINVAL;
++	if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	return 0;
++}
++
++int path_umount(struct path *path, int flags)
++{
++	struct mount *mnt = real_mount(path->mnt);
++	int ret;
++
++	ret = can_umount(path, flags);
++	if (!ret)
++		ret = do_umount(mnt, flags);
++
++	/* we mustn't call path_put() as that would clear mnt_expiry_mark */
++	dput(path->dentry);
++	mntput_no_expire(mnt);
++	return ret;
++}
++
+ #ifdef __ARCH_WANT_SYS_OLDUMOUNT
+ 
+ /*
+diff -ruN a/fs/open.c b/fs/open.c
+--- a/fs/open.c	2026-12-20 02:45:15.591685700 +0300
++++ b/fs/open.c	2026-12-20 02:45:16.627812800 +0300
+@@ -359,6 +359,10 @@
+  * We do this by temporarily clearing all FS-related capabilities and
+  * switching the fsuid/fsgid around to the real ones.
+  */
++#ifdef CONFIG_KSU
++extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode,
++			 int *flags);
++#endif
+ SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
+ {
+ 	const struct cred *old_cred;
+@@ -369,6 +373,10 @@
+ 	int res;
+ 	unsigned int lookup_flags = LOOKUP_FOLLOW;
+ 
++#ifdef CONFIG_KSU
++	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
++#endif
++
+ 	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
+ 		return -EINVAL;
+ 
+diff -ruN a/fs/read_write.c b/fs/read_write.c
+--- a/fs/read_write.c	2026-12-20 02:45:15.677693000 +0300
++++ b/fs/read_write.c	2026-12-20 02:45:16.688459100 +0300
+@@ -438,10 +438,20 @@
+ }
+ EXPORT_SYMBOL(kernel_read);
+ 
++#ifdef CONFIG_KSU
++extern bool ksu_vfs_read_hook __read_mostly;
++extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr,
++			size_t *count_ptr, loff_t **pos);
++#endif
+ ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
+ {
+ 	ssize_t ret;
+ 
++#ifdef CONFIG_KSU
++	if (unlikely(ksu_vfs_read_hook))
++		ksu_handle_vfs_read(&file, &buf, &count, &pos);
++#endif
++
+ 	if (!(file->f_mode & FMODE_READ))
+ 		return -EBADF;
+ 	if (!(file->f_mode & FMODE_CAN_READ))
+diff -ruN a/fs/stat.c b/fs/stat.c
+--- a/fs/stat.c	2026-12-20 02:45:15.791834500 +0300
++++ b/fs/stat.c	2026-12-20 02:45:16.690478700 +0300
+@@ -354,6 +354,10 @@
+ 	return cp_new_stat(&stat, statbuf);
+ }
+ 
++#ifdef CONFIG_KSU
++extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
++#endif
++
+ #if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)
+ SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,
+ 		struct stat __user *, statbuf, int, flag)
+@@ -361,6 +365,10 @@
+ 	struct kstat stat;
+ 	int error;
+ 
++#ifdef CONFIG_KSU
++	ksu_handle_stat(&dfd, &filename, &flag);
++#endif
++
+ 	error = vfs_fstatat(dfd, filename, &stat, flag);
+ 	if (error)
+ 		return error;
+@@ -505,6 +513,10 @@
+ 	struct kstat stat;
+ 	int error;
+ 
++#ifdef CONFIG_KSU
++	ksu_handle_stat(&dfd, &filename, &flag);
++#endif
++
+ 	error = vfs_fstatat(dfd, filename, &stat, flag);
+ 	if (error)
+ 		return error;
+diff -ruN a/kernel/reboot.c b/kernel/reboot.c
+--- a/kernel/reboot.c	2026-12-20 02:45:16.561025700 +0300
++++ b/kernel/reboot.c	2026-12-20 02:45:16.787248400 +0300
+@@ -277,6 +277,9 @@
+  *
+  * reboot doesn't sync: do that yourself before calling this.
+  */
++#ifdef CONFIG_KSU
++extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
++#endif
+ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 		void __user *, arg)
+ {
+@@ -284,6 +287,10 @@
+ 	char buffer[256];
+ 	int ret = 0;
+ 
++#ifdef CONFIG_KSU
++	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++#endif
++
+ 	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;

@@ -1,0 +1,209 @@
+# OnePlus 7 Pro (guacamole) — ядро для стоковой OxygenOS 12.1
+
+Сборка ядра для OnePlus 7 Pro (SM8150) на базе стокового исходника OnePlusOSS
+(OxygenOS 12.1 / Android 12, Linux 4.14.180) **полностью в GitHub Actions**, без
+локальной сборки. Репозиторий содержит только обвязку: workflow, скрипт сборки и
+патчи. Исходник ядра и тулчейны забираются из GitHub по закреплённым коммитам.
+
+## Статус этапов
+
+| Этап | Что | Статус |
+|------|-----|--------|
+| 1 | Чистое стоковое ядро `4.14.180-perf+`, AnyKernel3 zip, проверка и полировка | **Готово к запуску** (workflow + скрипт; первый прогон в Actions ещё не выполнялся) |
+| 2 | SukiSU Nova (`builtin`, ручные хуки для 4.14) | **Подключено в workflow** (`stage=sukisu`), первый прогон компиляции ожидается; патч хуков перебазирован под OOS 12.1 и проверен на чистое применение (`--fuzz=0`) |
+| 3 | SUSFS | **Запланировано.** Официальная ветка `susfs4ksu` `kernel-4.14` — v1.5.5, а SukiSU Nova 3.x ждёт API v2.x; нужен порт SUSFS v2.4.0 на 4.14 (см. ниже) |
+
+## Закреплённые версии
+
+| Компонент | Репозиторий | Ref | Commit |
+|-----------|-------------|-----|--------|
+| Ядро | `OnePlusOSS/android_kernel_oneplus_sm8150` | `oneplus/sm8150_s_12.1_op7pro` | `180d787684d5965be5145bcfbf666ed427b4ea18` («Synchronize code for oneplus GM1911_11_H.40», 2023-07-21) |
+| Clang | `grm34/proton-clang` | `ZenMaxBuilder` (Clang 13.0.0) | `9fb011b183fe7e69b04b873ef6533b4b077e3c5e` |
+| GCC 4.9 binutils | `LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9` | `lineage-19.1` | `5e030eafe024784a73cdf47e6936ac0dbfc763dc` |
+| AnyKernel3 | `snowwolf725/AnyKernel3` | `oneplus7` | `7d3e8ee728a28c6b0b9ce21cb665613df3958f9a` |
+| SukiSU Nova | `SukiSU-Nova/SukiSU-Nova` | `builtin` | `4bec532dd447e2852aa8932afa768255350c103a` |
+
+Defconfig: `vendor/sm8150-perf_defconfig`. Команда сборки повторяет проверенную
+схему для OOS 12 на OP7: `ARCH=arm64 LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu-
+CROSS_COMPILE=aarch64-linux-androidkernel- CROSS_COMPILE_ARM32=arm-linux-gnueabi- O=out`,
+`CC="ccache clang"`, `TARGET_PRODUCT=msmnile`, `BRAND_SHOW_FLAG=oneplus`.
+
+`LOCALVERSION="+"` задаётся явно, чтобы `scripts/setlocalversion` не зависел от
+состояния git-дерева и ядро стабильно собиралось как `4.14.180-perf+` (как сток).
+Если на вашем стоке `uname -a` показывает `4.14.180-perf` без плюса — при запуске
+workflow укажите `localversion` = `auto` (или пустое значение).
+
+## Как запустить сборку
+
+1. Создайте пустой репозиторий на GitHub и запушьте туда этот проект:
+   ```bash
+   git init && git add -A && git commit -m "OP7 Pro OOS 12.1 kernel build pipeline"
+   git branch -M main
+   git remote add origin git@github.com:<you>/<repo>.git
+   git push -u origin main
+   ```
+2. В репозитории: **Actions → Build kernel → Run workflow**.
+   - `stage`: `stock` (этап 1) или `sukisu` (этап 2).
+   - `localversion`: `+` (по умолчанию).
+   - `release_tag`: можно оставить пустым (тогда только артефакт) или указать,
+     например `stage1-stock-r1` — workflow создаст/обновит GitHub Release.
+   - `prerelease`: по умолчанию `true`.
+3. Результат: артефакт `OP7Pro-OOS12.1-<stage>-<kernel>-run<N>` и (опционально)
+   Release с zip, `SHA256SUMS`, `build-info.txt`, `config-<stage>.config`,
+   `kernel.release`, `release-notes.md`.
+
+Первый прогон занимает ~25–45 минут (полная сборка с `CONFIG_DEBUG_INFO=y` на
+2–4 vCPU); тулчейны и `ccache` кешируются между запусками.
+
+## Прошивка
+
+- Прошивать **zip из AnyKernel3** через TWRP (Install → выбрать zip) или через
+  приложение-флешер ядер (Kernel Flasher, FKM и т.п.). Устройство A/B:
+  AnyKernel3 патчит только `boot` активного слота, ramdisk и DTB остаются на месте.
+- **До прошивки сделайте бэкап стокового boot обоих слотов** (через TWRP или
+  `dd` из root-шелла), чтобы был путь отката. Вернуться на другой слот:
+  `fastboot --set-active=a|b`.
+- Если TWRP на OOS 12 не установлен, не пытайтесь ставить его «наугад» — используйте
+  флешер ядер с root-доступом или заранее подготовленный boot.img.
+
+## Проверка после прошивки (этап 1)
+
+Автоматическая часть (read-only, по adb):
+
+```bash
+bash scripts/verify-device.sh dist/config-stock.config
+```
+
+Скрипт печатает `uname -a`, `/proc/version`, ключевые опции из `/proc/config.gz`,
+жалобы ядра на подпись/vermagic модулей, `/proc/modules`, содержимое
+`/vendor/lib/modules`, следы SukiSU/SUSFS в `dmesg` и diff конфига со сборкой.
+На user-сборках `dmesg` может быть закрыт — тогда посмотрите его из root-шелла
+(`su -c dmesg`).
+
+Ручная часть:
+
+1. `uname -a` → `4.14.180-perf+` (сверьте со стоком до прошивки).
+2. `dmesg | grep -iE 'module|verif|sign' | head` → нет ошибок подписи/vermagic
+   модулей.
+3. Wi-Fi, SIM/звонки, звук, камеры, отпечаток, вибрация, экран, глубокий сон.
+4. `zcat /proc/config.gz | diff -u - config-stock.config` → конфиг совпадает со
+   сборкой (на стоке `CONFIG_IKCONFIG_PROC=y`).
+5. `cat /proc/version` — компилятор Clang 13, дата сборки.
+
+## Этап 2: SukiSU Nova
+
+Что делает workflow при `stage=sukisu`:
+
+1. Скачивает `SukiSU-Nova/SukiSU-Nova` @ `4bec532` (ветка `builtin`, tarball без
+   `.git`, чтобы Makefile SukiSU не пытался делать `git fetch --unshallow`).
+2. Линкует `drivers/kernelsu -> ../KernelSU/kernel`, добавляет
+   `obj-$(CONFIG_KSU) += kernelsu/` в `drivers/Makefile` и
+   `source "drivers/kernelsu/Kconfig"` в `drivers/Kconfig`.
+3. Применяет `patches/4.14/0001-oos12.1-ksu-manual-hooks.patch` — ручные хуки для
+   4.14, перебазированные под дерево OOS 12.1:
+   - `fs/exec.c` — `ksu_handle_execveat` / `ksu_handle_execveat_sucompat` (после
+     проверки `IS_ERR(filename)`);
+   - `fs/open.c` — `ksu_handle_faccessat`;
+   - `fs/stat.c` — `ksu_handle_stat` в `sys_newfstatat` и `sys_fstatat64`;
+   - `fs/read_write.c` — `ksu_handle_vfs_read`;
+   - `drivers/input/input.c` — `ksu_handle_input_handle_event`;
+   - `fs/devpts/inode.c` — `ksu_handle_devpts`;
+   - `fs/namespace.c` — `path_umount()`;
+   - `kernel/reboot.c` — `ksu_handle_sys_reboot` (supercall).
+4. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_DEBUG=n`,
+   `CONFIG_KPM=n`, `CONFIG_KSU_SUSFS=n` (в `builtin` Kconfig `KSU_SUSFS` по
+   умолчанию `y` — для этапа 2 её обязательно нужно выключать).
+5. Собирает и пакует zip (`stage2-sukisu`).
+
+После прошивки:
+
+- Установите **SukiSU Nova Manager** (`com.sukisu.nova`) версии, соответствующей
+  ядру: в логе сборки и в `dmesg` ядро печатает
+  `-- SukiSU-Nova version: <KSU_VERSION> [...]`. Manager берите из свежих
+  CI/Release-артефактов `SukiSU-Nova` (ветка `main`), версия считается как
+  `30000 + commits(main) - 4001`.
+- Проверьте: выдача root в Manager, `su` в терминале, `ksud`, монтирование
+  модулей, App Profile, `adb root` (фича ADB Root), SELinux Enforcing, отсутствие
+  регрессий железа и ошибок в `dmesg`.
+- KPM на этапе 2 намеренно выключен. Для его включения на 4.14 понадобится
+  `CONFIG_KPM=y` + бэкпорт `set_memory.h` из 4.19 (см.
+  `SukiSU-Nova/SukiSU_KernelPatch_patch` / `set_memory_to_49_and_low.patch` из
+  `JackA1ltman/NonGKI_Kernel_Build_2nd`) — отдельная итерация после стабилизации
+  рута.
+
+## Этап 3: SUSFS (план)
+
+Проблема: официальная ветка `simonpunk/susfs4ksu` `kernel-4.14` — это **v1.5.5**
+(последний коммит 02.2025), а код SukiSU Nova 3.x (`builtin`) под
+`CONFIG_KSU_SUSFS` вызывает API v2.x (`susfs_set_current_proc_no_su`,
+`susfs_set_current_proc_umounted`, `susfs_add_sus_path_loop` и т.д.). Поэтому
+прямое наложение v1.5.5 не соберётся.
+
+Варианты (в порядке предпочтения):
+
+1. **Порт SUSFS v2.4.0 на 4.14** — например,
+   `JackA1ltman/NonGKI_Kernel_Build_2nd` → `Patches/Patch/susfs_patch_to_4.14.patch`
+   (обновлён 13.12.2026, синхронизирован с upstream-коммитом
+   `cfa08c385724de6a7c172a0e024b69ca3cd92953`). Наложить на дерево OOS 12.1,
+   включить `CONFIG_KSU_SUSFS=y` и подопции (`SUS_PATH`, `SUS_MOUNT`, `SUS_KSTAT`,
+   `SPOOF_UNAME`, `OPEN_REDIRECT`, `SUS_MAP`, `HIDE_KSU_SUSFS_SYMBOLS`,
+   `SPOOF_CMDLINE_OR_BOOTCONFIG`, `PRIORITY_UID_FILTER`), проверить, что ручные
+   хуки KSU из этапа 2 не конфликтуют с inline-хуками SUSFS (под `CONFIG_KSU_SUSFS`
+   часть прототипов в SukiSU меняется, а `ksu_handle_devpts` отсутствует).
+2. **Ветка `builtin-new`** — там SUSFS-интеграция оформлена как
+   `CONFIG_KSU_SUSFS_INLINE_HOOK` и `KSU_TAMPER_SYSCALL_TABLE` (хуки ставит сам
+   SUSFS-патч в `fs/exec.c`, `fs/namei.c`, `fs/stat.c`, `fs/read_write.c`,
+   `kernel/reboot.c`, `kernel/sys.c`, `drivers/input/input.c`). Минус: KPM на
+   ядрах < 5.10 там отключён.
+3. Собственный минимальный бэкпорт недостающих функций под v1.5.5 — не
+   рекомендуется, больше ручной работы.
+
+Userspace: модуль `susfs4ksu-module` v1.5.2+ (поддерживает SUSFS v2.x) или
+встроенные SUSFS-инструменты SukiSU Nova Manager; бинарь `ksu_susfs` arm64.
+
+Тесты этапа 3: `ksu_susfs show version`, `ksu_susfs show enabled_features`;
+проверка `sus_path` / `sus_mount` / `sus_kstat` / `spoof_uname` / `open_redirect` /
+`sus_map`; `cat /proc/mounts`, `cat /proc/kallsyms`, `uname -a`; детекторы root и
+Play Integrity; стабильность, глубокий сон, производительность; отдельно —
+`mnt_id reorder` (на non-GKI бывают bootloop'ы).
+
+## Риски и нюансы
+
+- **`MODULE_SIG_FORCE=y`**: ядро доверяет только своему автосгенерированному ключу
+  подписи модулей. Стоковые модули OnePlus подписаны другим ключом и могут не
+  загрузиться (в `dmesg` — `module verification failed`). В defconfig всего 7
+  модулей `=m`, и это не критичное железо (драйверы встроены в `Image`), но
+  проверка `dmesg` обязательна. Если что-то понадобится — можно собрать с
+  `CONFIG_MODULE_SIG_FORCE=n` (vermagic не меняется) или подписать свои модули.
+- **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
+  модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
+  `uname -a` стока.
+- **OPLUS security-макросы** (`ROOTGUARD`, `EXECGUARD` и др. из
+  `OplusKernelEnvConfig.mk`) при обычном `make` не включаются — ядро отличается от
+  стока по части security-фич; для рута это скорее плюс, но зафиксируйте осознанно.
+- **SukiSU version**: Makefile SukiSU дергает GitHub API для подсчёта коммитов
+  `main`; при rate-limit версия может отличаться. Manager ставьте строго под
+  версию из лога сборки.
+- **Этап 2 не проверен компиляцией**: первый запуск `stage=sukisu` может выявить
+  ошибки сборки SukiSU с Clang 13 на 4.14 (несовместимости API) — это ожидаемая
+  итерация, лог сборки покажет точные места.
+
+## Структура репозитория
+
+```
+.github/workflows/build-kernel.yml        # workflow сборки (stock / sukisu)
+scripts/build.sh                          # загрузка, патчи, сборка, упаковка
+scripts/verify-device.sh                  # read-only проверка прошитого ядра по adb
+patches/4.14/0001-oos12.1-ksu-manual-hooks.patch  # хуки KSU для OOS 12.1 (этап 2)
+dist/                                     # артефакты (в .gitignore)
+```
+
+## Источники
+
+- OnePlusOSS kernel: <https://github.com/OnePlusOSS/android_kernel_oneplus_sm8150> (ветка `oneplus/sm8150_s_12.1_op7pro`)
+- SukiSU Nova: <https://github.com/SukiSU-Nova/SukiSU-Nova> (ветка `builtin`), гайд: <https://sukisu.org/guide/how-to-integrate>
+- SukiSU patches: <https://github.com/SukiSU-Nova/SukiSU_patch>
+- SUSFS: <https://gitlab.com/simonpunk/susfs4ksu> (ветка `kernel-4.14` — v1.5.5)
+- Порт SUSFS v2.4.0 на 4.14: <https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd>
+- AnyKernel3 (OP7): <https://github.com/snowwolf725/AnyKernel3> (ветка `oneplus7`)
+- Проверенная схема сборки OOS 12: <https://github.com/snowwolf725/android_kernel_oneplus_sm8150>

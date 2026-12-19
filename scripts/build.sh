@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+#
+# Build the OnePlus 7 Pro (guacamole) kernel for stock OxygenOS 12.1 (Android 12).
+#
+# The script is designed to run unattended on a GitHub Actions ubuntu-22.04 runner,
+# but works on any Linux host with git, make, zip, ccache and the host packages
+# listed in .github/workflows/build-kernel.yml.
+#
+# Inputs (environment variables):
+#   STAGE                  stock | sukisu | susfs            (default: stock)
+#   KERNEL_SHA             OnePlusOSS commit to build        (default: pinned 180d787...)
+#   LOCALVERSION_OVERRIDE  "+" -> 4.14.180-perf+, "auto" -> let setlocalversion decide,
+#                          "" -> no suffix                    (default: "+")
+#   WORK_DIR               scratch directory for sources     (default: ../kernel-work)
+#   DIST_DIR               output directory                  (default: ../dist)
+#   TOOLCHAIN_CACHE_DIR    cached toolchains                 (default: ~/.cache/op7pro-toolchains)
+#   BUILD_ID               suffix for artifact names         (default: UTC timestamp)
+#   JOBS                   make -j value                     (default: nproc)
+#
+set -euo pipefail
+
+log()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;33m[WARN] %s\033[0m\n' "$*" >&2; }
+die()  { printf '\033[1;31m[ERROR] %s\033[0m\n' "$*" >&2; exit 1; }
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+STAGE="${STAGE:-stock}"
+WORK_DIR="${WORK_DIR:-$ROOT_DIR/../kernel-work}"
+DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
+TOOLCHAIN_CACHE_DIR="${TOOLCHAIN_CACHE_DIR:-$HOME/.cache/op7pro-toolchains}"
+BUILD_ID="${BUILD_ID:-$(date -u +%Y%m%d-%H%M%S)}"
+JOBS="${JOBS:-$(nproc)}"
+LOCALVERSION_OVERRIDE="${LOCALVERSION_OVERRIDE-+}"
+
+# --- Pinned upstream revisions -------------------------------------------------
+# OnePlusOSS/android_kernel_oneplus_sm8150, branch oneplus/sm8150_s_12.1_op7pro
+# HEAD: "Synchronize code for oneplus GM1911_11_H.40" (2023-07-21), Linux 4.14.180
+KERNEL_REPO="${KERNEL_REPO:-https://github.com/OnePlusOSS/android_kernel_oneplus_sm8150.git}"
+KERNEL_BRANCH="${KERNEL_BRANCH:-oneplus/sm8150_s_12.1_op7pro}"
+KERNEL_SHA="${KERNEL_SHA:-180d787684d5965be5145bcfbf666ed427b4ea18}"
+KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-vendor/sm8150-perf_defconfig}"
+STOCK_KERNEL_RELEASE="4.14.180-perf+"
+
+# grm34/proton-clang, branch ZenMaxBuilder (Clang 13.0.0, built on Ubuntu 18.04)
+PROTON_CLANG_REPO="https://github.com/grm34/proton-clang.git"
+PROTON_CLANG_REF="ZenMaxBuilder"
+PROTON_CLANG_SHA="${PROTON_CLANG_SHA:-9fb011b183fe7e69b04b873ef6533b4b077e3c5e}"
+
+# LineageOS prebuilt GCC 4.9 (aarch64-linux-androidkernel-* wrappers + linker)
+GCC_PREBUILT_REPO="https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git"
+GCC_PREBUILT_REF="lineage-19.1"
+GCC_PREBUILT_SHA="${GCC_PREBUILT_SHA:-5e030eafe024784a73cdf47e6936ac0dbfc763dc}"
+
+# snowwolf725/AnyKernel3, branch oneplus7 (OnePlus 7 / 7 Pro / 7T / 7T Pro, A/B)
+AK3_REPO="https://github.com/snowwolf725/AnyKernel3.git"
+AK3_REF="oneplus7"
+AK3_SHA="${AK3_SHA:-7d3e8ee728a28c6b0b9ce21cb665613df3958f9a}"
+
+# SukiSU-Nova (former SukiSU-Ultra), branch builtin (manual hooks for non-GKI)
+SUKISU_REPO="${SUKISU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova.git}"
+SUKISU_REF="builtin"
+SUKISU_SHA="${SUKISU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}"
+
+KERNEL_SRC="$WORK_DIR/kernel"
+mkdir -p "$WORK_DIR" "$DIST_DIR" "$TOOLCHAIN_CACHE_DIR"
+
+case "$STAGE" in
+  stock)  STAGE_LABEL="stage1-stock" ;;
+  sukisu) STAGE_LABEL="stage2-sukisu" ;;
+  susfs)  STAGE_LABEL="stage3-susfs" ;;
+  *)      die "Unknown STAGE='$STAGE' (expected: stock, sukisu, susfs)" ;;
+esac
+
+# --- Git helpers ---------------------------------------------------------------
+# fetch_pinned <dir> <repo> <sha> [fallback_ref] [label]
+fetch_pinned() {
+  local dir="$1" repo="$2" sha="$3" fallback_ref="${4:-}" label="${5:-$2}"
+  log "Fetching $label @ ${sha:0:12}"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  git -C "$dir" init -q
+  git -C "$dir" remote add origin "$repo"
+  if git -C "$dir" fetch --depth 1 origin "$sha" 2>/dev/null; then
+    git -C "$dir" checkout -q FETCH_HEAD
+  elif [ -n "$fallback_ref" ] && git -C "$dir" fetch --depth 1 origin "$fallback_ref" 2>/dev/null; then
+    warn "$label: fetch by SHA failed, fell back to ref '$fallback_ref'"
+    git -C "$dir" checkout -q FETCH_HEAD
+  else
+    die "$label: cannot fetch $sha from $repo"
+  fi
+  local actual
+  actual="$(git -C "$dir" rev-parse HEAD)"
+  if [ "$actual" != "$sha" ]; then
+    die "$label: expected $sha, got $actual (upstream moved or ref fallback mismatch; bump the pin deliberately)"
+  fi
+}
+
+# ensure_pinned: like fetch_pinned, but reuses a cached checkout when HEAD matches.
+ensure_pinned() {
+  local dir="$1" repo="$2" sha="$3" fallback_ref="${4:-}" label="${5:-$2}"
+  if [ -d "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" = "$sha" ]; then
+    log "$label already cached at ${sha:0:12}"
+    return 0
+  fi
+  fetch_pinned "$dir" "$repo" "$sha" "$fallback_ref" "$label"
+}
+
+# --- SukiSU-Nova integration (stage 2) -----------------------------------------
+# Official non-GKI path: branch "builtin" (manual hooks, no kprobes) + the
+# SukiSU 4.14 manual hook patch rebased for the OOS 12.1 tree.
+fetch_sukisu() {
+  local dest="$KERNEL_SRC/KernelSU"
+  local url="https://codeload.github.com/SukiSU-Nova/SukiSU-Nova/tar.gz/${SUKISU_SHA}"
+  log "Fetching SukiSU-Nova @ ${SUKISU_SHA:0:12} (tarball, no .git)"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  curl -fsSL --retry 3 --retry-delay 5 "$url" | tar -xz -C "$dest" --strip-components=1
+  [ -f "$dest/kernel/Kconfig" ] || die "SukiSU-Nova tarball is incomplete (kernel/Kconfig missing)"
+}
+
+apply_sukisu() {
+  fetch_sukisu
+
+  log "Linking SukiSU into drivers/kernelsu"
+  rm -rf "$KERNEL_SRC/drivers/kernelsu"
+  ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
+  grep -q 'kernelsu' "$KERNEL_SRC/drivers/Makefile" || \
+    printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KERNEL_SRC/drivers/Makefile"
+  grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_SRC/drivers/Kconfig" || \
+    sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$KERNEL_SRC/drivers/Kconfig"
+
+  log "Applying OOS 12.1 KSU manual hook patch"
+  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-ksu-manual-hooks.patch" )
+}
+
+# --- Kernel patches / config (stages 2 and 3) ----------------------------------
+apply_stage_patches() {
+  case "$STAGE" in
+    stock)
+      ;;
+    sukisu)
+      apply_sukisu
+      ;;
+    susfs)
+      die "Stage 'susfs' is not wired up yet: wait for the stage 3 iteration"
+      ;;
+  esac
+}
+
+apply_stage_config() {
+  case "$STAGE" in
+    stock)
+      ;;
+    sukisu)
+      # SukiSU builtin Kconfig: KSU is bool (default y), KSU_SUSFS defaults to y
+      # and must be forced off for stage 2, KPM defaults to n.
+      log "Enabling SukiSU config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=n, CONFIG_KPM=n, CONFIG_KSU_DEBUG=n"
+      ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
+          -e KSU -e KSU_FEATURE_ADBROOT -d KSU_DEBUG -d KPM -d KSU_SUSFS )
+      ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
+      ;;
+    *)
+      die "No config fragment defined for stage '$STAGE' yet"
+      ;;
+  esac
+}
+
+# --- Build ---------------------------------------------------------------------
+fetch_kernel() {
+  fetch_pinned "$KERNEL_SRC" "$KERNEL_REPO" "$KERNEL_SHA" "$KERNEL_BRANCH" "OnePlusOSS kernel"
+}
+
+setup_toolchains() {
+  ensure_pinned "$TOOLCHAIN_CACHE_DIR/clang" "$PROTON_CLANG_REPO" "$PROTON_CLANG_SHA" "$PROTON_CLANG_REF" "proton-clang"
+  ensure_pinned "$TOOLCHAIN_CACHE_DIR/aarch64" "$GCC_PREBUILT_REPO" "$GCC_PREBUILT_SHA" "$GCC_PREBUILT_REF" "LineageOS gcc-4.9 prebuilt"
+}
+
+build_kernel() {
+  local kernel_cc
+  if command -v ccache >/dev/null 2>&1; then
+    kernel_cc="ccache clang"
+    export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
+    export CCACHE_COMPILERCHECK="${CCACHE_COMPILERCHECK:-%compiler% -dumpmachine; %compiler% -dumpversion}"
+    export CCACHE_NOHASHDIR="${CCACHE_NOHASHDIR:-true}"
+    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
+    export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-time_macros}"
+  else
+    kernel_cc="clang"
+    warn "ccache not found, building without compiler cache"
+  fi
+
+  export ARCH=arm64
+  export SUBARCH=arm64
+  export BRAND_SHOW_FLAG=oneplus
+  export TARGET_PRODUCT=msmnile
+  export PATH="$TOOLCHAIN_CACHE_DIR/clang/bin:$TOOLCHAIN_CACHE_DIR/aarch64/bin:$PATH"
+
+  # The OOS 12 tree is built with the Clang toolchain + Android GCC 4.9 binutils,
+  # same recipe as the proven OP7 OOS 12 builds.
+  local make_args=(
+    ARCH=arm64
+    SUBARCH=arm64
+    CLANG_TRIPLE=aarch64-linux-gnu-
+    CROSS_COMPILE=aarch64-linux-androidkernel-
+    CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+    LLVM=1
+    LLVM_IAS=1
+    O=out
+    CC="$kernel_cc"
+    LD=ld.lld
+  )
+  if [ "$LOCALVERSION_OVERRIDE" != "auto" ]; then
+    make_args+=(LOCALVERSION="$LOCALVERSION_OVERRIDE")
+  fi
+
+  log "Toolchain check"
+  command -v clang >/dev/null 2>&1 || die "clang not found in PATH"
+  clang --version | sed -n '1,2p'
+  command -v aarch64-linux-androidkernel-gcc >/dev/null 2>&1 || die "aarch64-linux-androidkernel-gcc not found in PATH"
+
+  cd "$KERNEL_SRC"
+  apply_stage_patches
+
+  log "Configuring: $KERNEL_DEFCONFIG (LOCALVERSION_OVERRIDE='$LOCALVERSION_OVERRIDE')"
+  make "${make_args[@]}" "$KERNEL_DEFCONFIG"
+  apply_stage_config "${make_args[@]}"
+
+  log "Building kernel with -j$JOBS"
+  make "${make_args[@]}" -j"$JOBS"
+}
+
+# --- Verification / packaging --------------------------------------------------
+KERNEL_RELEASE=""
+
+verify_build() {
+  local image="$KERNEL_SRC/out/arch/arm64/boot/Image"
+  [ -s "$image" ] || die "Kernel image not found: $image"
+  [ -f "$KERNEL_SRC/out/include/config/kernel.release" ] || die "kernel.release not found"
+
+  KERNEL_RELEASE="$(cat "$KERNEL_SRC/out/include/config/kernel.release")"
+  local banner
+  banner="$(strings -a "$image" | grep -m1 '^Linux version ' || true)"
+
+  log "Kernel release : $KERNEL_RELEASE"
+  log "Kernel banner  : ${banner:-<not found>}"
+  log "Image size     : $(du -h "$image" | cut -f1)"
+
+  case "$banner" in
+    "Linux version ${KERNEL_RELEASE} "*) ;;
+    *) die "Kernel banner does not match kernel.release '$KERNEL_RELEASE'" ;;
+  esac
+
+  if [ "$STAGE" = "stock" ] && [ "$KERNEL_RELEASE" != "$STOCK_KERNEL_RELEASE" ]; then
+    warn "Kernel release '$KERNEL_RELEASE' differs from stock OOS 12.1 '$STOCK_KERNEL_RELEASE'."
+    warn "Vendor modules (if any are loaded on the device) use vermagic from the stock release; check dmesg after flashing."
+  fi
+
+  log "Selected .config options"
+  grep -E '^(CONFIG_LOCALVERSION|CONFIG_LOCALVERSION_AUTO|CONFIG_THREAD_INFO_IN_TASK|CONFIG_KALLSYMS|CONFIG_KALLSYMS_ALL|CONFIG_KPROBES|CONFIG_SECURITY_SELINUX|CONFIG_EXT4_FS|CONFIG_MODULE_SIG|CONFIG_MODULE_SIG_FORCE|CONFIG_MODVERSIONS|CONFIG_KSU|CONFIG_KPM|CONFIG_KSU_SUSFS|CONFIG_KSU_DEBUG)(=| )|^# CONFIG_(LOCALVERSION_AUTO|KPROBES|KSU|KPM|KSU_SUSFS) is not set' \
+    "$KERNEL_SRC/out/.config" | sort || true
+}
+
+package_artifacts() {
+  local image="$KERNEL_SRC/out/arch/arm64/boot/Image"
+  local version_safe="${KERNEL_RELEASE//+/}"
+  local zip_name="OP7Pro-OOS12.1-${STAGE_LABEL}-${version_safe}-${BUILD_ID}.zip"
+  local zip_path="$DIST_DIR/$zip_name"
+
+  log "Packaging AnyKernel3 zip: $zip_name"
+  ensure_pinned "$TOOLCHAIN_CACHE_DIR/AnyKernel3" "$AK3_REPO" "$AK3_SHA" "$AK3_REF" "AnyKernel3"
+  local ak3_dir="$WORK_DIR/AnyKernel3-build"
+  rm -rf "$ak3_dir"
+  cp -a "$TOOLCHAIN_CACHE_DIR/AnyKernel3" "$ak3_dir"
+  cp "$image" "$ak3_dir/Image"
+  sed -i "s|^kernel.string=.*|kernel.string=OnePlus 7 Pro OOS 12.1 kernel (${STAGE_LABEL}, ${KERNEL_RELEASE})|" \
+    "$ak3_dir/anykernel.sh"
+  rm -rf "$ak3_dir/.git" "$ak3_dir/.github"
+  rm -f "$zip_path"
+  ( cd "$ak3_dir" && zip -r9 -q "$zip_path" . )
+
+  cp "$image" "$DIST_DIR/Image"
+  cp "$KERNEL_SRC/out/.config" "$DIST_DIR/config-${STAGE}.config"
+  cp "$KERNEL_SRC/out/include/config/kernel.release" "$DIST_DIR/kernel.release"
+
+  cat > "$DIST_DIR/build-info.txt" <<EOF
+stage=${STAGE}
+stage_label=${STAGE_LABEL}
+build_id=${BUILD_ID}
+kernel_repo=${KERNEL_REPO}
+kernel_branch=${KERNEL_BRANCH}
+kernel_sha=${KERNEL_SHA}
+defconfig=${KERNEL_DEFCONFIG}
+kernel_release=${KERNEL_RELEASE}
+localversion_override=${LOCALVERSION_OVERRIDE}
+proton_clang_sha=${PROTON_CLANG_SHA}
+gcc_prebuilt_sha=${GCC_PREBUILT_SHA}
+anykernel3_sha=${AK3_SHA}
+zip=${zip_name}
+EOF
+
+  cat > "$DIST_DIR/release-notes.md" <<EOF
+## OnePlus 7 Pro (guacamole) — OxygenOS 12.1 kernel
+
+**Stage:** \`${STAGE_LABEL}\`
+**Kernel:** \`${KERNEL_RELEASE}\` (Linux 4.14.180, stock OnePlusOSS source)
+**Source:** OnePlusOSS/android_kernel_oneplus_sm8150 @ \`${KERNEL_SHA}\` (branch \`${KERNEL_BRANCH}\`)
+**Defconfig:** \`${KERNEL_DEFCONFIG}\`
+**Toolchain:** proton-clang \`${PROTON_CLANG_SHA:0:12}\` + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
+**AnyKernel3:** snowwolf725/AnyKernel3 @ \`${AK3_SHA:0:12}\` (branch \`${AK3_REF}\`)
+
+### Artifact
+- \`${zip_name}\` — flash in TWRP (Install → select zip) or with a KernelSU/Franco-style kernel flasher.
+- \`SHA256SUMS\` — verify before flashing.
+- \`build-info.txt\`, \`config-${STAGE}.config\`, \`kernel.release\` — build metadata.
+
+### Before flashing
+- Take a backup of the current boot image (both slots) so you can roll back.
+- The device is A/B: AnyKernel3 flashes the active slot's \`boot\` partition only; ramdisk and DTBs are kept.
+
+### After flashing (verification checklist)
+1. \`uname -a\` → expect \`4.14.180-perf+\` (matches stock OOS 12.1).
+2. \`dmesg | grep -iE 'module|verif|sign' | head\` → check there are no module signature/vermagic failures.
+3. Check Wi-Fi, calls/SIM, sound, cameras, fingerprint, vibration, display, deep sleep.
+4. \`zcat /proc/config.gz | diff -u - config-${STAGE}.config\` → config parity with the build.
+EOF
+
+  ( cd "$DIST_DIR" && sha256sum "$zip_name" Image "config-${STAGE}.config" build-info.txt > SHA256SUMS )
+  echo "OP7Pro-OOS12.1-${STAGE_LABEL}-${version_safe}-${BUILD_ID}" > "$DIST_DIR/artifact-name.txt"
+
+  log "Artifacts in $DIST_DIR"
+  ls -lh "$DIST_DIR"
+  cat "$DIST_DIR/SHA256SUMS"
+}
+
+main() {
+  log "Stage: $STAGE ($STAGE_LABEL) | build id: $BUILD_ID | jobs: $JOBS"
+  setup_toolchains
+  fetch_kernel
+  build_kernel
+  verify_build
+  package_artifacts
+  log "Done"
+}
+
+main "$@"

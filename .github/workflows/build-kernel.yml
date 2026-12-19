@@ -1,0 +1,153 @@
+name: Build kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Build stage"
+        type: choice
+        default: stock
+        options:
+          - stock
+          - sukisu
+          # - susfs    # stage 3: enabled once the SUSFS v2.4.0 4.14 backport is wired up
+      kernel_sha:
+        description: "OnePlusOSS commit SHA (blank = pinned 180d787684d5965be5145bcfbf666ed427b4ea18)"
+        type: string
+        default: ""
+      localversion:
+        description: 'LOCALVERSION override: "+" = 4.14.180-perf+ (stock), "auto" = let setlocalversion decide, "" = no suffix'
+        type: string
+        default: "+"
+      build_id:
+        description: "Build id suffix used in artifact names (blank = run<number>)"
+        type: string
+        default: ""
+      release_tag:
+        description: "Create/update a GitHub Release with this tag (optional, e.g. stage1-stock-r1)"
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark the GitHub Release as prerelease"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-${{ github.ref }}-${{ inputs.stage }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ inputs.stage }} / OOS 12.1 / guacamole
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      STAGE: ${{ inputs.stage }}
+      KERNEL_SHA: ${{ inputs.kernel_sha || '180d787684d5965be5145bcfbf666ed427b4ea18' }}
+      LOCALVERSION_OVERRIDE: ${{ inputs.localversion }}
+      BUILD_ID: ${{ inputs.build_id || format('run{0}', github.run_number) }}
+      PROTON_CLANG_SHA: 9fb011b183fe7e69b04b873ef6533b4b077e3c5e
+      GCC_PREBUILT_SHA: 5e030eafe024784a73cdf47e6936ac0dbfc763dc
+      AK3_SHA: 7d3e8ee728a28c6b0b9ce21cb665613df3958f9a
+      SUKISU_SHA: 4bec532dd447e2852aa8932afa768255350c103a
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            python3 zip unzip xz-utils cpio device-tree-compiler \
+            git curl ca-certificates rsync ccache patch
+          # proton-clang (Clang 13, built on Ubuntu 18.04) needs libtinfo.so.5
+          sudo apt-get install -y --no-install-recommends libtinfo5 || true
+          if ! ldconfig -p | grep 'libtinfo\.so\.5' >/dev/null; then
+            echo "libtinfo.so.5 is missing, linking against libtinfo.so.6"
+            sudo ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+            sudo ldconfig
+          fi
+
+      - name: Cache toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/op7pro-toolchains
+          key: toolchains-clang-${{ env.PROTON_CLANG_SHA }}-gcc-${{ env.GCC_PREBUILT_SHA }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ inputs.stage }}-${{ env.KERNEL_SHA }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.stage }}-${{ env.KERNEL_SHA }}-
+            ccache-${{ inputs.stage }}-
+
+      - name: Build kernel
+        env:
+          WORK_DIR: ${{ runner.temp }}/kernel-work
+        run: bash scripts/build.sh
+
+      - name: Read artifact metadata
+        id: meta
+        run: echo "name=$(cat dist/artifact-name.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Job summary
+        run: |
+          {
+            echo "### Kernel build: \`${{ inputs.stage }}\`"
+            echo
+            echo '```'
+            cat dist/build-info.txt
+            echo '```'
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.name }}
+          path: |
+            dist/*.zip
+            dist/Image
+            dist/config-*.config
+            dist/kernel.release
+            dist/build-info.txt
+            dist/SHA256SUMS
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/SHA256SUMS dist/build-info.txt --clobber
+          else
+            args=()
+            if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+            gh release create "$TAG" dist/*.zip dist/SHA256SUMS dist/build-info.txt \
+              --title "OnePlus 7 Pro OOS 12.1 — $TAG" \
+              --notes-file dist/release-notes.md \
+              "${args[@]}"
+          fi
