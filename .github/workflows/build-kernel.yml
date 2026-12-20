@@ -49,6 +49,7 @@ jobs:
     env:
       STAGE: ${{ inputs.stage }}
       KERNEL_SHA: ${{ inputs.kernel_sha || '180d787684d5965be5145bcfbf666ed427b4ea18' }}
+      MODULES_SHA: 993439581252cf872cd3c184ed3eb9e0f286f4c3
       LOCALVERSION_OVERRIDE: ${{ inputs.localversion }}
       BUILD_ID: ${{ inputs.build_id || format('run{0}', github.run_number) }}
       PROTON_CLANG_SHA: 9fb011b183fe7e69b04b873ef6533b4b077e3c5e

@@ -36,11 +36,23 @@ LOCALVERSION_OVERRIDE="${LOCALVERSION_OVERRIDE-+}"
 # --- Pinned upstream revisions -------------------------------------------------
 # OnePlusOSS/android_kernel_oneplus_sm8150, branch oneplus/sm8150_s_12.1_op7pro
 # HEAD: "Synchronize code for oneplus GM1911_11_H.40" (2023-07-21), Linux 4.14.180
+# OnePlusOSS kernel drop uses 64 symlinks into vendor/oplus/... (block, touch,
+# fingerprint, exfat, etc.), so the kernel has to be built in a tree that mirrors
+# OnePlus's Android layout:
+#   <tree>/kernel/msm-4.14  <- android_kernel_oneplus_sm8150
+#   <tree>/vendor           <- android_kernel_modules_and_devicetree_oneplus_sm8150
+# With that layout every ../../vendor/oplus/... symlink resolves.
 KERNEL_REPO="${KERNEL_REPO:-https://github.com/OnePlusOSS/android_kernel_oneplus_sm8150.git}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-oneplus/sm8150_s_12.1_op7pro}"
 KERNEL_SHA="${KERNEL_SHA:-180d787684d5965be5145bcfbf666ed427b4ea18}"
 KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-vendor/sm8150-perf_defconfig}"
 STOCK_KERNEL_RELEASE="4.14.180-perf+"
+
+# OnePlusOSS vendor kernel modules + devicetree for the same OOS 12.1 release
+# (branch oneplus/sm8150_s_12.1_op7pro, "Synchronize code for oneplus GM1911_11_H.33")
+MODULES_REPO="https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150.git"
+MODULES_BRANCH="oneplus/sm8150_s_12.1_op7pro"
+MODULES_SHA="${MODULES_SHA:-993439581252cf872cd3c184ed3eb9e0f286f4c3}"
 
 # grm34/proton-clang, branch ZenMaxBuilder (Clang 13.0.0, built on Ubuntu 18.04)
 PROTON_CLANG_REPO="https://github.com/grm34/proton-clang.git"
@@ -62,7 +74,8 @@ SUKISU_REPO="${SUKISU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova.git}"
 SUKISU_REF="builtin"
 SUKISU_SHA="${SUKISU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}"
 
-KERNEL_SRC="$WORK_DIR/kernel"
+TREE_DIR="$WORK_DIR/tree"
+KERNEL_SRC="$TREE_DIR/kernel/msm-4.14"
 mkdir -p "$WORK_DIR" "$DIST_DIR" "$TOOLCHAIN_CACHE_DIR"
 
 case "$STAGE" in
@@ -188,8 +201,22 @@ apply_stage_config() {
 }
 
 # --- Build ---------------------------------------------------------------------
+fetch_modules() {
+  local url="https://codeload.github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150/tar.gz/${MODULES_SHA}"
+  log "Fetching OnePlusOSS vendor modules/devicetree @ ${MODULES_SHA:0:12} (tarball)"
+  rm -rf "$TREE_DIR/vendor"
+  mkdir -p "$TREE_DIR"
+  curl -fsSL --retry 3 --retry-delay 5 "$url" | tar -xz -C "$TREE_DIR" --strip-components=1
+  [ -d "$TREE_DIR/vendor/oplus/kernel" ] || die "Modules tarball is incomplete ($TREE_DIR/vendor/oplus/kernel missing)"
+}
+
 fetch_kernel() {
   fetch_pinned "$KERNEL_SRC" "$KERNEL_REPO" "$KERNEL_SHA" "$KERNEL_BRANCH" "OnePlusOSS kernel"
+  fetch_modules
+  # The kernel tree links 64 paths into ../../vendor/oplus/...; make sure the
+  # layout is right before spending time on the build.
+  [ -f "$KERNEL_SRC/block/oplus_foreground_io_opt/Kconfig" ] || \
+    die "Vendor symlinks do not resolve: expected $TREE_DIR/vendor/oplus/... next to $TREE_DIR/kernel/msm-4.14"
 }
 
 setup_toolchains() {
@@ -318,6 +345,7 @@ build_id=${BUILD_ID}
 kernel_repo=${KERNEL_REPO}
 kernel_branch=${KERNEL_BRANCH}
 kernel_sha=${KERNEL_SHA}
+modules_sha=${MODULES_SHA}
 defconfig=${KERNEL_DEFCONFIG}
 kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
@@ -339,6 +367,7 @@ EOF
 **Stage:** \`${STAGE_LABEL}\`
 **Kernel:** \`${KERNEL_RELEASE}\` (Linux 4.14.180, stock OnePlusOSS source)
 **Source:** OnePlusOSS/android_kernel_oneplus_sm8150 @ \`${KERNEL_SHA}\` (branch \`${KERNEL_BRANCH}\`)
+**Vendor modules:** OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150 @ \`${MODULES_SHA}\` (branch \`${MODULES_BRANCH}\`)
 **Defconfig:** \`${KERNEL_DEFCONFIG}\`
 **Toolchain:** proton-clang \`${PROTON_CLANG_SHA:0:12}\` + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
 **AnyKernel3:** snowwolf725/AnyKernel3 @ \`${AK3_SHA:0:12}\` (branch \`${AK3_REF}\`)

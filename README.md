@@ -18,10 +18,26 @@
 | Компонент | Репозиторий | Ref | Commit |
 |-----------|-------------|-----|--------|
 | Ядро | `OnePlusOSS/android_kernel_oneplus_sm8150` | `oneplus/sm8150_s_12.1_op7pro` | `180d787684d5965be5145bcfbf666ed427b4ea18` («Synchronize code for oneplus GM1911_11_H.40», 2023-07-21) |
+| Vendor-модули (vendor/oplus, vendor/qcom) | `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150` | `oneplus/sm8150_s_12.1_op7pro` | `993439581252cf872cd3c184ed3eb9e0f286f4c3` («Synchronize code for oneplus GM1911_11_H.33», 2023-07-20) |
 | Clang | `grm34/proton-clang` | `ZenMaxBuilder` (Clang 13.0.0) | `9fb011b183fe7e69b04b873ef6533b4b077e3c5e` |
 | GCC 4.9 binutils | `LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9` | `lineage-19.1` | `5e030eafe024784a73cdf47e6936ac0dbfc763dc` |
 | AnyKernel3 | `snowwolf725/AnyKernel3` | `oneplus7` | `7d3e8ee728a28c6b0b9ce21cb665613df3958f9a` |
 | SukiSU Nova | `SukiSU-Nova/SukiSU-Nova` | `builtin` | `4bec532dd447e2852aa8932afa768255350c103a` |
+
+**Про layout.** В публичном дропе ядра OnePlus 64 пути (block/oplus_foreground_io_opt,
+touchpanel, fingerprint, exfat, sched_assist и т.д.) — это симлинки вида
+`../../../vendor/oplus/...`. Поэтому сборка идёт не в «плоском» клоне, а в дереве,
+повторяющем раскладку Android-дерева OnePlus:
+
+```
+<WORK_DIR>/tree/kernel/msm-4.14   # OnePlusOSS/android_kernel_oneplus_sm8150
+<WORK_DIR>/tree/vendor            # содержимое android_kernel_modules_and_devicetree_oneplus_sm8150
+```
+
+В таком layout все 104 симлинка ядра и 5 симлинков vendor-репозитория разрешаются
+(проверено по индексам обоих репозиториев). Без vendor-репозитория сборка падает
+ещё на `make ..._defconfig`: `block/Kconfig: can't open file
+"block/oplus_foreground_io_opt/Kconfig"`.
 
 Defconfig: `vendor/sm8150-perf_defconfig`. Команда сборки повторяет проверенную
 схему для OOS 12 на OP7: `ARCH=arm64 LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu-
