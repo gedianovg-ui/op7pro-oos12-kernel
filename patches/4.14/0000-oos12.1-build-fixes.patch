@@ -1,27 +1,89 @@
 OnePlus 7 Pro (guacamole) OxygenOS 12.1 -- build fixes for Clang 13
 ===================================================================
 
-Base tree: OnePlusOSS/android_kernel_oneplus_sm8150
-           commit 180d787684d5965be5145bcfbf666ed427b4ea18
-           branch oneplus/sm8150_s_12.1_op7pro
+Base tree : OnePlusOSS/android_kernel_oneplus_sm8150
+            commit 180d787684d5965be5145bcfbf666ed427b4ea18
+            branch oneplus/sm8150_s_12.1_op7pro
+Vendor    : OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150
+            commit 993439581252cf872cd3c184ed3eb9e0f286f4c3
+            (touchpanel_common_driver.c is reached through the kernel symlink
+             drivers/input/touchscreen/oplus_touchscreen)
 
-The stock OOS 12.1 tree does not compile with Clang 13 (proton-clang) out of
-the box because Kbuild enables -Werror=strict-prototypes (Makefile line 1006),
-which Clang 13 supports:
+Kbuild in 4.14 adds -Werror=strict-prototypes (Makefile line 1006) and Clang 13
+supports it, while the stock OOS 12.1 tree and the vendor touch driver still
+contain old-style definitions with empty parentheses. Observed errors:
 
-  kernel/sched/core.c:3219:36: error: this old-style function definition is
-  not preceded by a prototype [-Werror,-Wstrict-prototypes]
-  void adjust_sched_assist_input_ctrl(){
+  kernel/sched/core.c:3219:36: error: this old-style function definition is not preceded by a prototype [-Werror,-Wstrict-prototypes]
+    void adjust_sched_assist_input_ctrl(){
+  drivers/gpu/drm/msm/oplus/oplus_display_panel.c:250:37: error: ... [-Werror,-Wstrict-prototypes]
+    void __exit oplus_display_panel_exit()
+  drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c:14869:28: error: ... [-Werror,-Wstrict-prototypes]
+    int oplus_chg_set_pd_config()
+  drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c:14939:28: error: ... [-Werror,-Wstrict-prototypes]
+    int oplus_chg_set_qc_config()
+  drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c:1708:25: error: ... [-Werror,-Wstrict-prototypes]
+    bool tp_boot_mode_normal()
 
-Fix: declare the empty parameter list as (void). No functional change.
-(Same fix is present in snowwolf725's OOS 12 branch.)
+Fixes: declare the empty parameter lists as (void). No functional change.
+(The first two kernel fixes match snowwolf725's OOS 12 branch.)
+
+Note: oplus_display_panel.c and oplus_battery_msm8150Q.c are stored with CRLF
+line endings in the OnePlusOSS drop; scripts/build.sh strips the CRs from these
+two files before applying this (LF-only) patch. All hunks apply with --fuzz=0.
 
 Apply from the kernel source root:
+  sed -i 's/\r$//' drivers/gpu/drm/msm/oplus/oplus_display_panel.c \
+      drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c
   patch -p1 --fuzz=0 < patches/4.14/0000-oos12.1-build-fixes.patch
 
+diff -ruN a/drivers/gpu/drm/msm/oplus/oplus_display_panel.c b/drivers/gpu/drm/msm/oplus/oplus_display_panel.c
+--- a/drivers/gpu/drm/msm/oplus/oplus_display_panel.c	2026-12-21 02:12:17.485410700 +0300
++++ b/drivers/gpu/drm/msm/oplus/oplus_display_panel.c	2026-12-21 02:12:20.339318900 +0300
+@@ -247,7 +247,7 @@
+ 	return rc;
+ }
+ 
+-void __exit oplus_display_panel_exit()
++void __exit oplus_display_panel_exit(void)
+ {
+ 	pr_err("%s\n", __func__);
+ 
+diff -ruN a/drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c b/drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c
+--- a/drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c	2026-12-21 02:12:20.288181500 +0300
++++ b/drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c	2026-12-21 02:12:20.380841800 +0300
+@@ -1705,7 +1705,7 @@
+ }
+ EXPORT_SYMBOL(tp_gpio_current_leakage_handler);
+ 
+-bool tp_boot_mode_normal()
++bool tp_boot_mode_normal(void)
+ {
+     if (!g_tp) {
+         return false;
+diff -ruN a/drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c b/drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c
+--- a/drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c	2026-12-21 02:12:17.637807800 +0300
++++ b/drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c	2026-12-21 02:12:20.360714600 +0300
+@@ -14866,7 +14866,7 @@
+ }
+ 
+ extern int oplus_pdo_select(int vbus_mv, int ibus_ma);
+-int oplus_chg_set_pd_config()
++int oplus_chg_set_pd_config(void)
+ {
+ 	int ret = 0;
+ 	struct oplus_chg_chip *chip = g_oplus_chip;
+@@ -14936,7 +14936,7 @@
+ 	return ret;
+ }
+ 
+-int oplus_chg_set_qc_config()
++int oplus_chg_set_qc_config(void)
+ {
+ 	int ret = 0;
+ 	struct smb_charger *chg = NULL;
 diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
---- a/kernel/sched/core.c	2026-12-21 01:44:59.001013000 +0300
-+++ b/kernel/sched/core.c	2026-12-21 01:44:59.083300400 +0300
+--- a/kernel/sched/core.c	2026-12-21 02:12:17.240977900 +0300
++++ b/kernel/sched/core.c	2026-12-21 02:12:20.330433200 +0300
 @@ -3216,7 +3216,7 @@
   * This function gets called by the timer code, with HZ frequency.
   * We call it with interrupts disabled.

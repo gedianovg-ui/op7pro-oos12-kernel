@@ -170,10 +170,18 @@ resolve_ksu_version() {
 
 # --- Kernel patches / config (all stages + stages 2 and 3) ---------------------
 # Clang 13 enforces -Werror=strict-prototypes (Kbuild Makefile line 1006), which
-# the stock OOS 12.1 tree violates in kernel/sched/core.c. Applied for every stage.
+# the stock OOS 12.1 tree violates in several places. Applied for every stage.
 apply_build_fixes() {
   log "Applying OOS 12.1 Clang 13 build fixes"
-  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch" )
+  (
+    cd "$KERNEL_SRC"
+    # These two OOS files are stored with CRLF line endings; normalize them so
+    # the LF-only patch applies with --fuzz=0.
+    sed -i 's/\r$//' \
+      drivers/gpu/drm/msm/oplus/oplus_display_panel.c \
+      drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c
+    patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch"
+  )
 }
 
 apply_stage_patches() {

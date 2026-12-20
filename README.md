@@ -222,9 +222,19 @@ dist/                                     # артефакты (в .gitignore)
 ```
 
 `0000-oos12.1-build-fixes.patch` применяется на всех этапах: стоковое дерево OOS 12.1
-не собирается Clang 13 из-за `-Werror=strict-prototypes` в `kernel/sched/core.c`
-(`void adjust_sched_assist_input_ctrl(){` → `(void){`). Сборка запускается с `make -k`,
-чтобы за один прогон в логе были видны все ошибки компиляции.
+и vendor-драйвер тачскрина не собираются Clang 13 из-за `-Werror=strict-prototypes`
+(старые объявления без `void` в скобках):
+- `kernel/sched/core.c` — `adjust_sched_assist_input_ctrl()`;
+- `drivers/gpu/drm/msm/oplus/oplus_display_panel.c` — `oplus_display_panel_exit()`;
+- `drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c` — `oplus_chg_set_pd_config()`,
+  `oplus_chg_set_qc_config()`;
+- `drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c` (vendor) —
+  `tp_boot_mode_normal()`.
+
+Два файла (`oplus_display_panel.c`, `oplus_battery_msm8150Q.c`) лежат в дропе OnePlus
+с CRLF; `scripts/build.sh` перед наложением патча снимает `\r` с этих двух файлов.
+Сборка запускается с `make -k`, чтобы за один прогон в логе были видны все ошибки
+компиляции (третий прогон так и показал все 4 ошибки сразу).
 
 ## Источники
 
