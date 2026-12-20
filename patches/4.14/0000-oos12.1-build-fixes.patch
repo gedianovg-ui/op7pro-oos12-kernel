@@ -1,0 +1,33 @@
+OnePlus 7 Pro (guacamole) OxygenOS 12.1 -- build fixes for Clang 13
+===================================================================
+
+Base tree: OnePlusOSS/android_kernel_oneplus_sm8150
+           commit 180d787684d5965be5145bcfbf666ed427b4ea18
+           branch oneplus/sm8150_s_12.1_op7pro
+
+The stock OOS 12.1 tree does not compile with Clang 13 (proton-clang) out of
+the box because Kbuild enables -Werror=strict-prototypes (Makefile line 1006),
+which Clang 13 supports:
+
+  kernel/sched/core.c:3219:36: error: this old-style function definition is
+  not preceded by a prototype [-Werror,-Wstrict-prototypes]
+  void adjust_sched_assist_input_ctrl(){
+
+Fix: declare the empty parameter list as (void). No functional change.
+(Same fix is present in snowwolf725's OOS 12 branch.)
+
+Apply from the kernel source root:
+  patch -p1 --fuzz=0 < patches/4.14/0000-oos12.1-build-fixes.patch
+
+diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
+--- a/kernel/sched/core.c	2026-12-21 01:44:59.001013000 +0300
++++ b/kernel/sched/core.c	2026-12-21 01:44:59.083300400 +0300
+@@ -3216,7 +3216,7 @@
+  * This function gets called by the timer code, with HZ frequency.
+  * We call it with interrupts disabled.
+  */
+-void adjust_sched_assist_input_ctrl(){
++void adjust_sched_assist_input_ctrl(void){
+ 	if (!sysctl_input_boost_enabled)
+ 		return;
+ 	if(sysctl_slide_boost_enabled){

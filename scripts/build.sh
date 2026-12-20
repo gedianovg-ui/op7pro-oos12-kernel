@@ -168,8 +168,16 @@ resolve_ksu_version() {
   return 0
 }
 
-# --- Kernel patches / config (stages 2 and 3) ----------------------------------
+# --- Kernel patches / config (all stages + stages 2 and 3) ---------------------
+# Clang 13 enforces -Werror=strict-prototypes (Kbuild Makefile line 1006), which
+# the stock OOS 12.1 tree violates in kernel/sched/core.c. Applied for every stage.
+apply_build_fixes() {
+  log "Applying OOS 12.1 Clang 13 build fixes"
+  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch" )
+}
+
 apply_stage_patches() {
+  apply_build_fixes
   case "$STAGE" in
     stock)
       ;;
@@ -281,8 +289,9 @@ build_kernel() {
   make "${make_args[@]}" "$KERNEL_DEFCONFIG"
   apply_stage_config "${make_args[@]}"
 
+  # -k keeps compiling after an error so a single CI run surfaces every failure.
   log "Building kernel with -j$JOBS"
-  make "${make_args[@]}" -j"$JOBS"
+  make "${make_args[@]}" -k -j"$JOBS"
 }
 
 # --- Verification / packaging --------------------------------------------------

@@ -216,9 +216,15 @@ Play Integrity; стабильность, глубокий сон, произв�
 .github/workflows/build-kernel.yml        # workflow сборки (stock / sukisu)
 scripts/build.sh                          # загрузка, патчи, сборка, упаковка
 scripts/verify-device.sh                  # read-only проверка прошитого ядра по adb
+patches/4.14/0000-oos12.1-build-fixes.patch       # фиксы сборки Clang 13 (все этапы)
 patches/4.14/0001-oos12.1-ksu-manual-hooks.patch  # хуки KSU для OOS 12.1 (этап 2)
 dist/                                     # артефакты (в .gitignore)
 ```
+
+`0000-oos12.1-build-fixes.patch` применяется на всех этапах: стоковое дерево OOS 12.1
+не собирается Clang 13 из-за `-Werror=strict-prototypes` в `kernel/sched/core.c`
+(`void adjust_sched_assist_input_ctrl(){` → `(void){`). Сборка запускается с `make -k`,
+чтобы за один прогон в логе были видны все ошибки компиляции.
 
 ## Источники
 
