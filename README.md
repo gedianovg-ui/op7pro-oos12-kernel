@@ -169,6 +169,10 @@ bash scripts/verify-device.sh dist/config-stock.config
    `QMP_DEBUGFS_CLIENT` и т.д.) уходят сами на `olddefconfig`.
 2. `MODULE_SIG_FORCE=n` (см. ниже про подпись модулей): стоковые `.ko` из
    `/vendor/lib/modules` подписаны ключом OnePlus, а не нашим.
+3. `TARGET_BUILD_VARIANT=user` в окружении сборки: `Makefile` OnePlus превращает его в
+   `-DCONFIG_OPLUS_USER_BUILD` (иначе собирается debug-вариант с
+   `-DCONFIG_OPLUS_DEBUG_BUILD`, и, например, `msm-poweroff` на панике выбирает
+   `SCM_DLOAD_FULLDUMP` вместо `SCM_DLOAD_MINIDUMP`).
 3. `verify_config_parity()` **до начала компиляции** сравнивает эффективный конфиг
    (`CONFIG_X=y/m/...`) с эталонным стоковым `configs/oos12.1-stock-4.14.180-perf.config`
    (с переименованием `OPPO_*` → `OPLUS_*`, т.к. в H.40 символы переименованы).

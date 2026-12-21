@@ -340,6 +340,11 @@ build_kernel() {
   export SUBARCH=arm64
   export BRAND_SHOW_FLAG=oneplus
   export TARGET_PRODUCT=msmnile
+  # OnePlus kernel Makefile maps this to -DCONFIG_OPLUS_USER_BUILD for user
+  # builds and -DCONFIG_OPLUS_DEBUG_BUILD otherwise. Without it the kernel is a
+  # debug build (e.g. msm-poweroff picks SCM_DLOAD_FULLDUMP instead of
+  # SCM_DLOAD_MINIDUMP on panic).
+  export TARGET_BUILD_VARIANT="${TARGET_BUILD_VARIANT:-user}"
   export PATH="$TOOLCHAIN_CACHE_DIR/clang/bin:$TOOLCHAIN_CACHE_DIR/aarch64/bin:$PATH"
 
   # The OOS 12 tree is built with the Clang toolchain + Android GCC 4.9 binutils,
@@ -453,6 +458,7 @@ defconfig=${KERNEL_DEFCONFIG}
 kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
 production_config=vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), MODULE_SIG_FORCE=n
+target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
 stock_config_ref=$(basename "$STOCK_CONFIG_REF")
 proton_clang_sha=${PROTON_CLANG_SHA}
 gcc_prebuilt_sha=${GCC_PREBUILT_SHA}
@@ -473,7 +479,7 @@ EOF
 **Kernel:** \`${KERNEL_RELEASE}\` (Linux 4.14.180, stock OnePlusOSS source)
 **Source:** OnePlusOSS/android_kernel_oneplus_sm8150 @ \`${KERNEL_SHA}\` (branch \`${KERNEL_BRANCH}\`)
 **Vendor modules:** OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150 @ \`${MODULES_SHA}\` (branch \`${MODULES_BRANCH}\`)
-**Defconfig:** \`${KERNEL_DEFCONFIG}\` + production overrides (\`vendor/debugfs.config\`: \`DEBUG_FS=n\`, \`PAGE_OWNER=n\`; \`IPA_UT=n\`, \`TOUCHPANEL_NT_PEN_SUPPORT=n\`; \`MODULE_SIG_FORCE=n\`)
+**Defconfig:** \`${KERNEL_DEFCONFIG}\` + production overrides (\`vendor/debugfs.config\`: \`DEBUG_FS=n\`, \`PAGE_OWNER=n\`; \`IPA_UT=n\`, \`TOUCHPANEL_NT_PEN_SUPPORT=n\`; \`MODULE_SIG_FORCE=n\`; \`TARGET_BUILD_VARIANT=user\` → \`CONFIG_OPLUS_USER_BUILD\`)
 **Config parity:** checked against \`configs/oos12.1-stock-4.14.180-perf.config\` (stock boot.img config)
 **Toolchain:** proton-clang \`${PROTON_CLANG_SHA:0:12}\` + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
 **AnyKernel3:** snowwolf725/AnyKernel3 @ \`${AK3_SHA:0:12}\` (branch \`${AK3_REF}\`)
