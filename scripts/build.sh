@@ -269,7 +269,12 @@ build_kernel() {
   export PATH="$TOOLCHAIN_CACHE_DIR/clang/bin:$TOOLCHAIN_CACHE_DIR/aarch64/bin:$PATH"
 
   # The OOS 12 tree is built with the Clang toolchain + Android GCC 4.9 binutils,
-  # same recipe as the proven OP7 OOS 12 builds.
+  # same recipe as the proven OP7 OOS 12 builds. LD is intentionally NOT
+  # overridden: the kernel Makefile uses $(CROSS_COMPILE)ld = GNU ld 2.27 from
+  # the GCC 4.9 prebuilt. ld.lld 13 rejects the R_AARCH64_ABS32 relocation in
+  # ___kcrctab+gsi_write_channel_scratch (genksyms on 4.14 does not version that
+  # export, leaving __crc_gsi_write_channel_scratch as a weak undefined symbol),
+  # while GNU ld links it fine (same linker as snowwolf725's working OOS 12 build).
   local make_args=(
     ARCH=arm64
     SUBARCH=arm64
@@ -280,7 +285,6 @@ build_kernel() {
     LLVM_IAS=1
     O=out
     CC="$kernel_cc"
-    LD=ld.lld
   )
   if [ "$LOCALVERSION_OVERRIDE" != "auto" ]; then
     make_args+=(LOCALVERSION="$LOCALVERSION_OVERRIDE")

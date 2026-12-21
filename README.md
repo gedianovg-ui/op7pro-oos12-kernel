@@ -203,6 +203,16 @@ Play Integrity; стабильность, глубокий сон, произв�
 - **OPLUS security-макросы** (`ROOTGUARD`, `EXECGUARD` и др. из
   `OplusKernelEnvConfig.mk`) при обычном `make` не включаются — ядро отличается от
   стока по части security-фич; для рута это скорее плюс, но зафиксируйте осознанно.
+- **Линковка GNU ld, а не ld.lld**: `LD` в make не переопределяется, поэтому ядро
+  линкуется `aarch64-linux-androidkernel-ld` (GNU ld 2.27 из prebuilt GCC 4.9) — так же,
+  как в рабочей сборке snowwolf725 для OOS 12 (в баннере ядра будет
+  `GNU ld (binutils-2.27...) 2.27.0.2`). `ld.lld` 13 на этом дереве падает:
+  `relocation R_AARCH64_ABS32 cannot be used against symbol
+  __crc_gsi_write_channel_scratch` — genksyms в 4.14 не версионирует экспорт
+  `gsi_write_channel_scratch`, и LLD не принимает 32-битную релокацию на слабый
+  неопределённый символ в `-shared` линковке (`CONFIG_RELOCATABLE=y`). GNU ld это
+  переваривает; предупреждение modpost `version generation failed` при этом остаётся
+  (как и в сборке snowwolf725) и на стоковую работу не влияет.
 - **SukiSU version**: Makefile SukiSU дергает GitHub API для подсчёта коммитов
   `main`; при rate-limit версия может отличаться. Manager ставьте строго под
   версию из лога сборки.
