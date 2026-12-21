@@ -118,7 +118,7 @@ bash scripts/verify-device.sh dist/config-stock.config
 2. Линкует `drivers/kernelsu -> ../KernelSU/kernel`, добавляет
    `obj-$(CONFIG_KSU) += kernelsu/` в `drivers/Makefile` и
    `source "drivers/kernelsu/Kconfig"` в `drivers/Kconfig`.
-3. Применяет `patches/4.14/0001-oos12.1-ksu-manual-hooks.patch` — ручные хуки для
+3. Применяет `patches/4.14/0002-oos12.1-ksu-manual-hooks.patch` — ручные хуки для
    4.14, перебазированные под дерево OOS 12.1:
    - `fs/exec.c` — `ksu_handle_execveat` / `ksu_handle_execveat_sucompat` (после
      проверки `IS_ERR(filename)`);
@@ -216,25 +216,29 @@ Play Integrity; стабильность, глубокий сон, произв�
 .github/workflows/build-kernel.yml        # workflow сборки (stock / sukisu)
 scripts/build.sh                          # загрузка, патчи, сборка, упаковка
 scripts/verify-device.sh                  # read-only проверка прошитого ядра по adb
-patches/4.14/0000-oos12.1-build-fixes.patch       # фиксы сборки Clang 13 (все этапы)
-patches/4.14/0001-oos12.1-ksu-manual-hooks.patch  # хуки KSU для OOS 12.1 (этап 2)
+patches/4.14/0000-oos12.1-build-fixes.patch                # фиксы Clang 13 (дерево ядра, все этапы)
+patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 (vendor-тачскрин, все этапы)
+patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
 dist/                                     # артефакты (в .gitignore)
 ```
 
-`0000-oos12.1-build-fixes.patch` применяется на всех этапах: стоковое дерево OOS 12.1
-и vendor-драйвер тачскрина не собираются Clang 13 из-за `-Werror=strict-prototypes`
-(старые объявления без `void` в скобках):
+`0000-oos12.1-build-fixes.patch` и `0001-oos12.1-vendor-touchpanel-build-fix.patch`
+применяются на всех этапах: стоковое дерево OOS 12.1 и vendor-драйвер тачскрина не
+собираются Clang 13 из-за `-Werror=strict-prototypes` (старые объявления без `void`
+в скобках):
 - `kernel/sched/core.c` — `adjust_sched_assist_input_ctrl()`;
 - `drivers/gpu/drm/msm/oplus/oplus_display_panel.c` — `oplus_display_panel_exit()`;
 - `drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c` — `oplus_chg_set_pd_config()`,
   `oplus_chg_set_qc_config()`;
-- `drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c` (vendor) —
+- `vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c`
+  (собирается в ядро через симлинк `drivers/input/touchscreen/oplus_touchscreen`) —
   `tp_boot_mode_normal()`.
 
 Два файла (`oplus_display_panel.c`, `oplus_battery_msm8150Q.c`) лежат в дропе OnePlus
 с CRLF; `scripts/build.sh` перед наложением патча снимает `\r` с этих двух файлов.
-Сборка запускается с `make -k`, чтобы за один прогон в логе были видны все ошибки
-компиляции (третий прогон так и показал все 4 ошибки сразу).
+Vendor-фикс накладывается отдельным патчем прямо на `tree/vendor/...`, потому что
+GNU patch отказывается патчить файлы через симлинк-каталог. Сборка запускается с
+`make -k`, чтобы за один прогон в логе были видны все ошибки компиляции.
 
 ## Источники
 

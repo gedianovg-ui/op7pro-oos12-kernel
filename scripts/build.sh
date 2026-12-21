@@ -144,7 +144,7 @@ apply_sukisu() {
     sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$KERNEL_SRC/drivers/Kconfig"
 
   log "Applying OOS 12.1 KSU manual hook patch"
-  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-ksu-manual-hooks.patch" )
+  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0002-oos12.1-ksu-manual-hooks.patch" )
 }
 
 # SukiSU computes KSU_VERSION as 30000 + commits(main) - 4001, and the manager
@@ -172,7 +172,7 @@ resolve_ksu_version() {
 # Clang 13 enforces -Werror=strict-prototypes (Kbuild Makefile line 1006), which
 # the stock OOS 12.1 tree violates in several places. Applied for every stage.
 apply_build_fixes() {
-  log "Applying OOS 12.1 Clang 13 build fixes"
+  log "Applying OOS 12.1 Clang 13 build fixes (kernel tree)"
   (
     cd "$KERNEL_SRC"
     # These two OOS files are stored with CRLF line endings; normalize them so
@@ -181,6 +181,14 @@ apply_build_fixes() {
       drivers/gpu/drm/msm/oplus/oplus_display_panel.c \
       drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c
     patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch"
+  )
+  # GNU patch refuses to patch through the kernel symlink
+  # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
+  # touchpanel fix is applied to the real vendor path instead.
+  log "Applying OOS 12.1 Clang 13 build fix (vendor touchpanel)"
+  (
+    cd "$TREE_DIR"
+    patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch"
   )
 }
 

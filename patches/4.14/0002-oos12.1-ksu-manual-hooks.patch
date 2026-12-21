@@ -18,7 +18,7 @@ Changes vs upstream hook patch:
 All hunks apply with --fuzz=0 to the base tree above.
 
 Apply from the kernel source root:
-  patch -p1 --fuzz=0 < patches/4.14/0001-oos12.1-ksu-manual-hooks.patch
+  patch -p1 --fuzz=0 < patches/4.14/0002-oos12.1-ksu-manual-hooks.patch
 
 diff -ruN a/drivers/input/input.c b/drivers/input/input.c
 --- a/drivers/input/input.c	2026-12-20 02:45:15.895118400 +0300

@@ -1,0 +1,35 @@
+OnePlus 7 Pro (guacamole) OxygenOS 12.1 -- vendor touchpanel build fix for Clang 13
+==================================================================================
+
+Vendor tree: OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150
+             commit 993439581252cf872cd3c184ed3eb9e0f286f4c3
+             (extracted to <tree>/vendor)
+
+The kernel symlink drivers/input/touchscreen/oplus_touchscreen points to
+vendor/oplus/kernel/touchpanel/oplus_touchscreen, so this vendor file is built
+as part of the kernel and hits -Werror=strict-prototypes with Clang 13:
+
+  drivers/input/touchscreen/oplus_touchscreen/touchpanel_common_driver.c:1708:25:
+  error: this old-style function definition is not preceded by a prototype [-Werror,-Wstrict-prototypes]
+    bool tp_boot_mode_normal()
+
+Fix: declare the empty parameter list as (void). No functional change.
+
+Note: GNU patch refuses to patch through the kernel symlink, so this patch is
+applied separately to the vendor tree (paths are vendor/... relative to <tree>).
+
+Apply from the tree root that contains vendor/:
+  patch -p1 --fuzz=0 < patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch
+
+diff -ruN a/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c b/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c
+--- a/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c	2026-12-21 13:30:08.891161200 +0300
++++ b/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c	2026-12-21 13:30:08.939782800 +0300
+@@ -1705,7 +1705,7 @@
+ }
+ EXPORT_SYMBOL(tp_gpio_current_leakage_handler);
+ 
+-bool tp_boot_mode_normal()
++bool tp_boot_mode_normal(void)
+ {
+     if (!g_tp) {
+         return false;
