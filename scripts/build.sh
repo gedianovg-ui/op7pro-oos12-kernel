@@ -222,6 +222,12 @@ apply_stage_patches() {
 # lagged, system_server crashed ("Android System: internal error"), there was no
 # wallpaper and the phone rebooted. Reproduce the production config instead.
 #
+# Kconfig "select" does not clear already-enabled symbols when the selecting
+# option is turned off, so MSM_IDLE_STATS (selected by MSM_PM while DEBUG_FS=y)
+# and PAGE_EXTENSION (selected by PAGE_OWNER) have to be disabled explicitly;
+# their sub-options (MSM_IDLE_STATS_*, MSM_SUSPEND_STATS_FIRST_BUCKET) then drop
+# on olddefconfig.
+#
 # IPA_UT (defconfig=y, absent in stock) and TOUCHPANEL_NT_PEN_SUPPORT (new in
 # the H.40 source drop, absent in stock) are switched off for stock parity.
 apply_production_config() {
@@ -230,7 +236,9 @@ apply_production_config() {
     cd "$KERNEL_SRC"
     scripts/config --file out/.config \
       -d PAGE_OWNER \
+      -d PAGE_EXTENSION \
       -d DEBUG_FS \
+      -d MSM_IDLE_STATS \
       -d IPA_UT \
       -d TOUCHPANEL_NT_PEN_SUPPORT
   )
