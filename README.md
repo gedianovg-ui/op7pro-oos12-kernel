@@ -74,6 +74,30 @@ workflow укажите `localversion` = `auto` (или пустое значе�
 Первый прогон занимает ~25–45 минут (полная сборка с `CONFIG_DEBUG_INFO=y` на
 2–4 vCPU); тулчейны и `ccache` кешируются между запусками.
 
+## Готовый `boot.img` (fastboot / TWRP → Install Image)
+
+Если нужен не AnyKernel3 zip, а целый образ `boot.img`, его можно собрать из
+стокового `boot.img` (header v2, OOS 12.1) и нашего `Image` из артефакта:
+
+```bash
+python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_new.img
+```
+
+Скрипт (`scripts/repack_boot.py`, чистый Python 3, без зависимостей):
+- оставляет стоковые `ramdisk`, `recovery_dtbo` и `dtb` без изменений;
+- подменяет `kernel` на наш `Image`, пересчитывает `kernel_size` и
+  `recovery_dtbo_offset` в заголовке, сдвигает последующие секции;
+- у стокового OOS 12.1 `vbmeta` без подписи (`algorithm_type = 0`, `avbtool 1.1.0`),
+  поэтому скрипт пересчитывает SHA256 в hash-дескрипторе `boot`
+  (`sha256(salt + boot_data)`) и переносит блок `AVB0` + футер `AVBf` на новое
+  место — AVB остаётся самосогласованным;
+- добивает файл нулями до размера стокового образа (96 МиБ = размер partition);
+- сам проверяет результат (kernel/ramdisk/dtbo/dtb, AVB-хеш, размер) и печатает
+  SHA256.
+
+Прошивка: `fastboot flash boot boot_new.img` (на A/B попадёт в активный слот) или
+в TWRP → Install → Install Image → Boot. Перед прошивкой — бэкап стокового boot.
+
 ## Прошивка
 
 - Прошивать **zip из AnyKernel3** через TWRP (Install → выбрать zip) или через
