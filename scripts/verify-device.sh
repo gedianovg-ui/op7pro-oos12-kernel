@@ -31,10 +31,10 @@ section "Kernel"
 "$ADB" shell 'uname -a; cat /proc/version' | tr -d '\r'
 
 section "Kernel config (from /proc/config.gz)"
-"$ADB" shell 'zcat /proc/config.gz 2>/dev/null | grep -E "^CONFIG_LOCALVERSION=|^CONFIG_KSU=|^# CONFIG_KSU|^CONFIG_KSU_SUSFS=|^# CONFIG_KSU_SUSFS|^CONFIG_KPM=|^# CONFIG_KPM|^CONFIG_THREAD_INFO_IN_TASK=|^CONFIG_KALLSYMS_ALL=|^CONFIG_MODULE_SIG_FORCE="' | tr -d '\r' || echo "(/proc/config.gz unavailable)"
+"$ADB" shell 'zcat /proc/config.gz 2>/dev/null | grep -E "^CONFIG_LOCALVERSION=|^CONFIG_KSU=|^# CONFIG_KSU|^CONFIG_KSU_SUSFS=|^# CONFIG_KSU_SUSFS|^CONFIG_KPM=|^# CONFIG_KPM|^CONFIG_THREAD_INFO_IN_TASK=|^CONFIG_KALLSYMS_ALL=|^CONFIG_MODULE_SIG_FORCE=|^# CONFIG_MODULE_SIG_FORCE|^CONFIG_DEBUG_FS=|^# CONFIG_DEBUG_FS|^CONFIG_PAGE_OWNER=|^# CONFIG_PAGE_OWNER|^# CONFIG_MSM_IDLE_STATS|^CONFIG_IPA_UT="' | tr -d '\r' || echo "(/proc/config.gz unavailable)"
 
 section "Module / vermagic / signature complaints in dmesg"
-"$ADB" shell 'dmesg 2>/dev/null | grep -iE "verification failed|disagrees about version|no symbol version|Unknown symbol|module.*(sig|verif)|vermagic" | head -n 40' | tr -d '\r' || true
+"$ADB" shell 'dmesg 2>/dev/null | grep -iE "verification failed|unsigned module is rejected|disagrees about version|no symbol version|Unknown symbol|module.*(sig|verif)|vermagic" | head -n 40' | tr -d '\r' || true
 
 section "Loaded modules (/proc/modules)"
 "$ADB" shell 'cat /proc/modules 2>/dev/null | head -n 30' | tr -d '\r' || true

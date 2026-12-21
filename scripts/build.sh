@@ -48,6 +48,12 @@ KERNEL_SHA="${KERNEL_SHA:-180d787684d5965be5145bcfbf666ed427b4ea18}"
 KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-vendor/sm8150-perf_defconfig}"
 STOCK_KERNEL_RELEASE="4.14.180-perf+"
 
+# Reference config extracted from the stock OOS 12.1 boot.img (the embedded
+# IKCFG_ST/IKCFG_ED blob = /proc/config.gz of the stock kernel). Used by
+# verify_config_parity() to prove our build matches the production kernel except
+# for the deliberate deltas listed there.
+STOCK_CONFIG_REF="${STOCK_CONFIG_REF:-$ROOT_DIR/configs/oos12.1-stock-4.14.180-perf.config}"
+
 # OnePlusOSS vendor kernel modules + devicetree for the same OOS 12.1 release
 # (branch oneplus/sm8150_s_12.1_op7pro, "Synchronize code for oneplus GM1911_11_H.33")
 MODULES_REPO="https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150.git"
@@ -206,7 +212,65 @@ apply_stage_patches() {
   esac
 }
 
+# OnePlus user builds merge arch/arm64/configs/vendor/debugfs.config on top of
+# the defconfig (CONFIG_PAGE_OWNER=n, CONFIG_DEBUG_FS=n). The raw defconfig has
+# PAGE_OWNER=y and DEBUG_FS=y, which pulls in PAGE_EXTENSION, STACKDEPOT
+# (stack_hash_order_shift=12), MSM_IDLE_STATS, QTI_RPM_STATS_LOG,
+# QMP_DEBUGFS_CLIENT, REGMAP_ALLOW_WRITE_DEBUGFS, BLK_DEBUG_FS, BT_DEBUGFS and
+# WIL6210_DEBUGFS. page_owner + stackdepot store a stack trace for every page
+# allocation: the first stage-1 build (without the fragment) booted very slowly,
+# lagged, system_server crashed ("Android System: internal error"), there was no
+# wallpaper and the phone rebooted. Reproduce the production config instead.
+#
+# IPA_UT (defconfig=y, absent in stock) and TOUCHPANEL_NT_PEN_SUPPORT (new in
+# the H.40 source drop, absent in stock) are switched off for stock parity.
+apply_production_config() {
+  log "Applying OnePlus production config (vendor/debugfs.config: PAGE_OWNER=n, DEBUG_FS=n) + stock parity"
+  (
+    cd "$KERNEL_SRC"
+    scripts/config --file out/.config \
+      -d PAGE_OWNER \
+      -d DEBUG_FS \
+      -d IPA_UT \
+      -d TOUCHPANEL_NT_PEN_SUPPORT
+  )
+}
+
+# Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
+# against the stock reference. Intentional differences:
+#   - CONFIG_MODULE_SIG_FORCE: disabled, see apply_stage_config
+#   - CONFIG_KSU*/CONFIG_KPM*/CONFIG_SUSFS*: stages 2/3
+# The reference was captured from an OOS 12.1 build that still used the OPPO_*
+# Kconfig prefix; the H.40 source renamed those symbols to OPLUS_*, so OPPO_ is
+# mapped onto OPLUS_ before comparing.
+verify_config_parity() {
+  if [ ! -f "$STOCK_CONFIG_REF" ]; then
+    warn "Stock reference config not found: $STOCK_CONFIG_REF (skipping parity check)"
+    return 0
+  fi
+  local ours="$KERNEL_SRC/out/.config" tmp
+  tmp="$(mktemp -d)"
+  grep -E '^CONFIG_[A-Za-z0-9_]+=' "$STOCK_CONFIG_REF" \
+    | sed -e 's/^CONFIG_OPPO_/CONFIG_OPLUS_/' -e 's/[[:space:]]*$//' \
+    | grep -vE '^CONFIG_(MODULE_SIG_FORCE|KSU|KPM|SUSFS)[A-Za-z0-9_]*=' \
+    | sort -u > "$tmp/ref"
+  grep -E '^CONFIG_[A-Za-z0-9_]+=' "$ours" \
+    | sed -e 's/[[:space:]]*$//' \
+    | grep -vE '^CONFIG_(MODULE_SIG_FORCE|KSU|KPM|SUSFS)[A-Za-z0-9_]*=' \
+    | sort -u > "$tmp/ours"
+  if diff -u --label stock-reference --label our-config "$tmp/ref" "$tmp/ours" > "$tmp/diff"; then
+    log "Config parity with stock OOS 12.1: OK ($(wc -l < "$tmp/ours" | tr -d ' ') enabled options; only MODULE_SIG_FORCE differs intentionally)"
+  else
+    warn "Kernel config differs from stock OOS 12.1:"
+    sed -n '1,160p' "$tmp/diff" >&2
+    rm -rf "$tmp"
+    die "Config is not in parity with stock OOS 12.1 (see diff above)"
+  fi
+  rm -rf "$tmp"
+}
+
 apply_stage_config() {
+  apply_production_config
   case "$STAGE" in
     stock)
       ;;
@@ -216,12 +280,22 @@ apply_stage_config() {
       log "Enabling SukiSU config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=n, CONFIG_KPM=n, CONFIG_KSU_DEBUG=n"
       ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
           -e KSU -e KSU_FEATURE_ADBROOT -d KSU_DEBUG -d KPM -d KSU_SUSFS )
-      ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
       ;;
     *)
       die "No config fragment defined for stage '$STAGE' yet"
       ;;
   esac
+
+  # Stock OOS 12.1 modules in /vendor/lib/modules are signed with OnePlus's
+  # private key, while CONFIG_MODULE_SIG_ALL signs our own modules with a fresh
+  # key generated at build time. With MODULE_SIG_FORCE=y (stock defconfig) the
+  # stock modules are rejected with EKEYREJECTED, so disable FORCE: they load
+  # and only taint the kernel ("module verification failed").
+  log "Disabling CONFIG_MODULE_SIG_FORCE so OnePlus-signed stock vendor modules can load"
+  ( cd "$KERNEL_SRC" && scripts/config --file out/.config -d MODULE_SIG_FORCE )
+
+  ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
+  verify_config_parity
 }
 
 # --- Build ---------------------------------------------------------------------
@@ -341,7 +415,7 @@ verify_build() {
   fi
 
   log "Selected .config options"
-  grep -E '^(CONFIG_LOCALVERSION|CONFIG_LOCALVERSION_AUTO|CONFIG_THREAD_INFO_IN_TASK|CONFIG_KALLSYMS|CONFIG_KALLSYMS_ALL|CONFIG_KPROBES|CONFIG_SECURITY_SELINUX|CONFIG_EXT4_FS|CONFIG_MODULE_SIG|CONFIG_MODULE_SIG_FORCE|CONFIG_MODVERSIONS|CONFIG_KSU|CONFIG_KPM|CONFIG_KSU_SUSFS|CONFIG_KSU_DEBUG)(=| )|^# CONFIG_(LOCALVERSION_AUTO|KPROBES|KSU|KPM|KSU_SUSFS) is not set' \
+  grep -E '^(CONFIG_LOCALVERSION|CONFIG_LOCALVERSION_AUTO|CONFIG_THREAD_INFO_IN_TASK|CONFIG_KALLSYMS|CONFIG_KALLSYMS_ALL|CONFIG_KPROBES|CONFIG_SECURITY_SELINUX|CONFIG_EXT4_FS|CONFIG_MODULE_SIG|CONFIG_MODULE_SIG_FORCE|CONFIG_MODVERSIONS|CONFIG_DEBUG_FS|CONFIG_PAGE_OWNER|CONFIG_KSU|CONFIG_KPM|CONFIG_KSU_SUSFS|CONFIG_KSU_DEBUG)(=| )|^# CONFIG_(LOCALVERSION_AUTO|KPROBES|MODULE_SIG_FORCE|DEBUG_FS|PAGE_OWNER|KSU|KPM|KSU_SUSFS) is not set' \
     "$KERNEL_SRC/out/.config" | sort || true
 }
 
@@ -378,6 +452,8 @@ modules_sha=${MODULES_SHA}
 defconfig=${KERNEL_DEFCONFIG}
 kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
+production_config=vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), MODULE_SIG_FORCE=n
+stock_config_ref=$(basename "$STOCK_CONFIG_REF")
 proton_clang_sha=${PROTON_CLANG_SHA}
 gcc_prebuilt_sha=${GCC_PREBUILT_SHA}
 anykernel3_sha=${AK3_SHA}
@@ -397,7 +473,8 @@ EOF
 **Kernel:** \`${KERNEL_RELEASE}\` (Linux 4.14.180, stock OnePlusOSS source)
 **Source:** OnePlusOSS/android_kernel_oneplus_sm8150 @ \`${KERNEL_SHA}\` (branch \`${KERNEL_BRANCH}\`)
 **Vendor modules:** OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150 @ \`${MODULES_SHA}\` (branch \`${MODULES_BRANCH}\`)
-**Defconfig:** \`${KERNEL_DEFCONFIG}\`
+**Defconfig:** \`${KERNEL_DEFCONFIG}\` + production overrides (\`vendor/debugfs.config\`: \`DEBUG_FS=n\`, \`PAGE_OWNER=n\`; \`IPA_UT=n\`, \`TOUCHPANEL_NT_PEN_SUPPORT=n\`; \`MODULE_SIG_FORCE=n\`)
+**Config parity:** checked against \`configs/oos12.1-stock-4.14.180-perf.config\` (stock boot.img config)
 **Toolchain:** proton-clang \`${PROTON_CLANG_SHA:0:12}\` + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
 **AnyKernel3:** snowwolf725/AnyKernel3 @ \`${AK3_SHA:0:12}\` (branch \`${AK3_REF}\`)
 
@@ -412,9 +489,10 @@ EOF
 
 ### After flashing (verification checklist)
 1. \`uname -a\` → expect \`4.14.180-perf+\` (matches stock OOS 12.1).
-2. \`dmesg | grep -iE 'module|verif|sign' | head\` → check there are no module signature/vermagic failures.
+2. \`dmesg | grep -iE 'module|verif|sign' | head\` → stock vendor modules may print \`module verification failed ... tainting kernel\` (expected, MODULE_SIG_FORCE is off); there must be no \`Loading of unsigned module is rejected\`, \`disagrees about version\` or \`Unknown symbol\` errors.
 3. Check Wi-Fi, calls/SIM, sound, cameras, fingerprint, vibration, display, deep sleep.
 4. \`zcat /proc/config.gz | diff -u - config-${STAGE}.config\` → config parity with the build.
+5. \`zcat /proc/config.gz | grep -E 'DEBUG_FS|PAGE_OWNER|MSM_IDLE_STATS'\` → all not set, like stock.
 EOF
 
   ( cd "$DIST_DIR" && sha256sum "$zip_name" Image "config-${STAGE}.config" build-info.txt > SHA256SUMS )

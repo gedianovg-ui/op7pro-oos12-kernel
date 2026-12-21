@@ -9,7 +9,7 @@
 
 | Этап | Что | Статус |
 |------|-----|--------|
-| 1 | Чистое стоковое ядро `4.14.180-perf+`, AnyKernel3 zip, проверка и полировка | **Готово к запуску** (workflow + скрипт; первый прогон в Actions ещё не выполнялся) |
+| 1 | Чистое стоковое ядро `4.14.180-perf+`, AnyKernel3 zip, проверка и полировка | **Собрано и прошито.** Прогон 6 собрался, но на устройстве дал медленную загрузку/лаги/ошибку «Система Android»/перезагрузку — причина найдена (см. «Полировка этапа 1»), конфиг приведён к продовому, нужен перепрогон `stage=stock` |
 | 2 | SukiSU Nova (`builtin`, ручные хуки для 4.14) | **Подключено в workflow** (`stage=sukisu`), первый прогон компиляции ожидается; патч хуков перебазирован под OOS 12.1 и проверен на чистое применение (`--fuzz=0`) |
 | 3 | SUSFS | **Запланировано.** Официальная ветка `susfs4ksu` `kernel-4.14` — v1.5.5, а SukiSU Nova 3.x ждёт API v2.x; нужен порт SUSFS v2.4.0 на 4.14 (см. ниже) |
 
@@ -126,12 +126,58 @@ bash scripts/verify-device.sh dist/config-stock.config
 Ручная часть:
 
 1. `uname -a` → `4.14.180-perf+` (сверьте со стоком до прошивки).
-2. `dmesg | grep -iE 'module|verif|sign' | head` → нет ошибок подписи/vermagic
-   модулей.
+2. `dmesg | grep -iE 'module|verif|sign' | head` → допустимо
+   `module verification failed ... tainting kernel` для стоковых `.ko`; не должно
+   быть `Loading of unsigned module is rejected`, `disagrees about version`,
+   `Unknown symbol`.
 3. Wi-Fi, SIM/звонки, звук, камеры, отпечаток, вибрация, экран, глубокий сон.
 4. `zcat /proc/config.gz | diff -u - config-stock.config` → конфиг совпадает со
    сборкой (на стоке `CONFIG_IKCONFIG_PROC=y`).
 5. `cat /proc/version` — компилятор Clang 13, дата сборки.
+
+## Полировка этапа 1 (после первого прогона на устройстве)
+
+Первый собранный `Image` (прогон 6) загружался очень долго, затем показывал
+закрываемую табличку «Система Android: Произошла внутренняя ошибка», лагал, не
+рисовал обои и через некоторое время перезагружался. Причина — конфиг отличался от
+продового конфига стока. Сравнение `config-stock.config` с конфигом, извлечённым из
+стокового `boot.img` (`IKCFG_ST`/`IKCFG_ED` в стоковом `Image`, он же
+`/proc/config.gz` на устройстве, лежит в `configs/oos12.1-stock-4.14.180-perf.config`),
+показало ровно один класс отличий — отладочные опции, которые OnePlus выключает в
+пользовательских сборках:
+
+- в дереве ядра есть `arch/arm64/configs/vendor/debugfs.config`
+  (`CONFIG_PAGE_OWNER=n`, `CONFIG_DEBUG_FS=n`), который сборочная система OnePlus
+  подмешивает к `sm8150-perf_defconfig`; обычный `make ..._defconfig` его не
+  применяет;
+- из-за `DEBUG_FS=y` и `PAGE_OWNER=y` (defconfig задаёт их явно) в сборку
+  попадали `PAGE_EXTENSION`, `STACKDEPOT` (`STACK_HASH_ORDER_SHIFT=12`),
+  `MSM_IDLE_STATS` (+ bucket-параметры), `QTI_RPM_STATS_LOG`, `QMP_DEBUGFS_CLIENT`,
+  `REGMAP_ALLOW_WRITE_DEBUGFS`, `BLK_DEBUG_FS`, `BT_DEBUGFS`, `WIL6210_DEBUGFS`,
+  а также `IPA_UT=y` (unit-тесты IPA, в стоке выключены) и
+  `TOUCHPANEL_NT_PEN_SUPPORT=y` (новая опция H.40, в стоке отсутствует);
+- `page_owner` + `stackdepot` сохраняют stack trace на каждое выделение страницы —
+  это огромные накладные расходы аллокатора и памяти: отсюда медленная загрузка,
+  лаги, падение `system_server` (табличка «Система Android»), отсутствие обоев и
+  перезагрузка по watchdog.
+
+Что исправлено в `scripts/build.sh`:
+
+1. `apply_production_config()` перед сборкой выключает `PAGE_OWNER`, `DEBUG_FS`
+   (эквивалент `vendor/debugfs.config`), `IPA_UT`, `TOUCHPANEL_NT_PEN_SUPPORT` —
+   зависимые опции (`PAGE_EXTENSION`, `STACKDEPOT`, `MSM_IDLE_STATS`,
+   `QMP_DEBUGFS_CLIENT` и т.д.) уходят сами на `olddefconfig`.
+2. `MODULE_SIG_FORCE=n` (см. ниже про подпись модулей): стоковые `.ko` из
+   `/vendor/lib/modules` подписаны ключом OnePlus, а не нашим.
+3. `verify_config_parity()` **до начала компиляции** сравнивает эффективный конфиг
+   (`CONFIG_X=y/m/...`) с эталонным стоковым `configs/oos12.1-stock-4.14.180-perf.config`
+   (с переименованием `OPPO_*` → `OPLUS_*`, т.к. в H.40 символы переименованы).
+   Допустимые отличия: `MODULE_SIG_FORCE` и (для этапов 2/3) `KSU*`/`KPM*`/`SUSFS*`.
+   Любое другое отличие — ошибка сборки сразу после конфигурирования, а не после
+   40 минут компиляции.
+
+Ожидаемый результат перепрогона: `Config parity with stock OOS 12.1: OK`,
+ядро по поведению и производительности как сток.
 
 ## Этап 2: SukiSU Nova
 
@@ -215,12 +261,18 @@ Play Integrity; стабильность, глубокий сон, произв�
 
 ## Риски и нюансы
 
-- **`MODULE_SIG_FORCE=y`**: ядро доверяет только своему автосгенерированному ключу
-  подписи модулей. Стоковые модули OnePlus подписаны другим ключом и могут не
-  загрузиться (в `dmesg` — `module verification failed`). В defconfig всего 7
-  модулей `=m`, и это не критичное железо (драйверы встроены в `Image`), но
-  проверка `dmesg` обязательна. Если что-то понадобится — можно собрать с
-  `CONFIG_MODULE_SIG_FORCE=n` (vermagic не меняется) или подписать свои модули.
+- **`MODULE_SIG_FORCE` отключён намеренно** (`CONFIG_MODULE_SIG_FORCE=n`, при этом
+  `MODULE_SIG=y`, `MODULE_SIG_ALL=y`): стоковые модули OnePlus из
+  `/vendor/lib/modules` (13 штук `=m`: `WIL6210`, `TSPP`, `MSM_11AD`, `LCD_CLASS_DEVICE`,
+  `OPLUS_FEATURE_RT_INFO` и др.) подписаны приватным ключом OnePlus, а наши модули —
+  автосгенерированным ключом сборки. С `MODULE_SIG_FORCE=y` ядро отклоняло бы
+  стоковые модули (`EKEYREJECTED`). Теперь они загружаются с taint-сообщением
+  `module verification failed ... tainting kernel` (это нормально), а `vermagic`
+  совпадает (`4.14.180-perf+`). Если в `dmesg` есть `disagrees about version` или
+  `Unknown symbol` — это уже несовпадение ABI, сообщите лог.
+- **Продовый конфиг**: `scripts/build.sh` повторяет `vendor/debugfs.config`
+  (`DEBUG_FS=n`, `PAGE_OWNER=n`) и сверяет итоговый `.config` с конфигом стокового
+  `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -250,6 +302,7 @@ Play Integrity; стабильность, глубокий сон, произв�
 .github/workflows/build-kernel.yml        # workflow сборки (stock / sukisu)
 scripts/build.sh                          # загрузка, патчи, сборка, упаковка
 scripts/verify-device.sh                  # read-only проверка прошитого ядра по adb
+configs/oos12.1-stock-4.14.180-perf.config # конфиг стокового boot.img (эталон паритета)
 patches/4.14/0000-oos12.1-build-fixes.patch                # фиксы Clang 13 (дерево ядра, все этапы)
 patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 (vendor-тачскрин, все этапы)
 patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
