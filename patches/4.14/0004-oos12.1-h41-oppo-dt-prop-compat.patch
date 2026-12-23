@@ -1,0 +1,254 @@
+--- a/drivers/gpu/drm/msm/dsi-staging/dsi_parser.h
++++ b/drivers/gpu/drm/msm/dsi-staging/dsi_parser.h
+@@ -17,6 +17,8 @@
+ 
+ #include <linux/of.h>
+ #include <linux/of_gpio.h>
++#include <linux/kernel.h>
++#include <linux/string.h>
+ 
+ #ifdef CONFIG_DSI_PARSER
+ void *dsi_parser_get(struct device *dev);
+@@ -200,22 +202,153 @@
+ 	int (*get_available_child_count)(const struct device_node *np);
+ };
+ 
++/*
++ * OOS 12.1 (H.41) stock DTBO keeps using the legacy "oppo," prefix for the
++ * panel properties (oppo,mdss-dsi-vendor-name, oppo,dsi-fod-brightness, ...)
++ * while this tree expects "oplus,". Look up the requested name first and
++ * fall back to the legacy "oppo," spelling when it is missing.
++ */
++static inline const char *dsi_parser_legacy_oppo_name(const char *name,
++						      char *buf, size_t len)
++{
++	if (!name || strncmp(name, "oplus,", 6))
++		return NULL;
++
++	if (snprintf(buf, len, "oppo,%s", name + 6) >= len)
++		return NULL;
++
++	return buf;
++}
++
++static inline const void *dsi_of_get_property(const struct device_node *np,
++					      const char *name, int *lenp)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(name, alt, sizeof(alt));
++	const void *val = of_get_property(np, name, lenp);
++
++	if (!val && legacy)
++		val = of_get_property(np, legacy, lenp);
++
++	return val;
++}
++
++static inline bool dsi_of_property_read_bool(const struct device_node *np,
++					     const char *propname)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++
++	if (of_property_read_bool(np, propname))
++		return true;
++
++	return legacy ? of_property_read_bool(np, legacy) : false;
++}
++
++static inline int dsi_of_property_read_u32(const struct device_node *np,
++					   const char *propname, u32 *out_value)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++	int rc = of_property_read_u32(np, propname, out_value);
++
++	if (rc && legacy)
++		rc = of_property_read_u32(np, legacy, out_value);
++
++	return rc;
++}
++
++static inline int dsi_of_property_read_u32_array(const struct device_node *np,
++						 const char *propname,
++						 u32 *out_values, size_t sz)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++	int rc = of_property_read_u32_array(np, propname, out_values, sz);
++
++	if (rc && legacy)
++		rc = of_property_read_u32_array(np, legacy, out_values, sz);
++
++	return rc;
++}
++
++static inline int dsi_of_property_read_string(const struct device_node *np,
++					      const char *propname,
++					      const char **out_string)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++	int rc = of_property_read_string(np, propname, out_string);
++
++	if (rc && legacy)
++		rc = of_property_read_string(np, legacy, out_string);
++
++	return rc;
++}
++
++static inline struct property *dsi_of_find_property(
++					const struct device_node *np,
++					const char *name, int *lenp)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(name, alt, sizeof(alt));
++	struct property *pp = of_find_property(np, name, lenp);
++
++	if (!pp && legacy)
++		pp = of_find_property(np, legacy, lenp);
++
++	return pp;
++}
++
++static inline int dsi_of_property_count_u32_elems(
++					const struct device_node *np,
++					const char *propname)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++	int rc = of_property_count_u32_elems(np, propname);
++
++	if (rc < 0 && legacy)
++		rc = of_property_count_u32_elems(np, legacy);
++
++	return rc;
++}
++
++static inline int dsi_of_get_named_gpio(struct device_node *np,
++					const char *propname, int index)
++{
++	char alt[64];
++	const char *legacy = dsi_parser_legacy_oppo_name(propname, alt,
++							 sizeof(alt));
++	int rc = of_get_named_gpio(np, propname, index);
++
++	if (rc == -ENOENT && legacy)
++		rc = of_get_named_gpio(np, legacy, index);
++
++	return rc;
++}
++
+ static inline struct dsi_parser_utils *dsi_parser_get_of_utils(void)
+ {
+ 	static struct dsi_parser_utils of_utils = {
+-		.get_property = of_get_property,
+-		.read_bool = of_property_read_bool,
++		.get_property = dsi_of_get_property,
++		.read_bool = dsi_of_property_read_bool,
+ 		.read_u64 = of_property_read_u64,
+-		.read_u32 = of_property_read_u32,
+-		.read_u32_array = of_property_read_u32_array,
+-		.read_string = of_property_read_string,
++		.read_u32 = dsi_of_property_read_u32,
++		.read_u32_array = dsi_of_property_read_u32_array,
++		.read_string = dsi_of_property_read_string,
+ 		.get_child_by_name = of_get_child_by_name,
+ 		.get_child_count = of_get_child_count,
+ 		.get_available_child_count = of_get_available_child_count,
+-		.find_property = of_find_property,
++		.find_property = dsi_of_find_property,
+ 		.get_next_child = of_get_next_child,
+-		.count_u32_elems = of_property_count_u32_elems,
+-		.get_named_gpio = of_get_named_gpio,
++		.count_u32_elems = dsi_of_property_count_u32_elems,
++		.get_named_gpio = dsi_of_get_named_gpio,
+ 	};
+ 
+ 	return &of_utils;
+--- a/drivers/gpu/drm/msm/dsi-staging/dsi_parser.c
++++ b/drivers/gpu/drm/msm/dsi-staging/dsi_parser.c
+@@ -460,12 +460,26 @@
+ {
+ 	int i = 0;
+ 	struct dsi_parser_prop *prop = node->prop;
++	char alt[64];
+ 
+ 	for (i = 0; i < node->prop_count; i++) {
+ 		if (prop[i].name && !strcmp(prop[i].name, name))
+ 			return &prop[i];
+ 	}
+ 
++	/*
++	 * OOS 12.1 (H.41) stock DTBO still uses the legacy "oppo," prefix for
++	 * panel properties while this tree expects "oplus,". Fall back to the
++	 * legacy spelling when the oplus property is missing.
++	 */
++	if (name && !strncmp(name, "oplus,", 6) &&
++	    snprintf(alt, sizeof(alt), "oppo,%s", name + 6) < sizeof(alt)) {
++		for (i = 0; i < node->prop_count; i++) {
++			if (prop[i].name && !strcmp(prop[i].name, alt))
++				return &prop[i];
++		}
++	}
++
+ 	return NULL;
+ }
+ 
+--- a/drivers/input/touchscreen/touch.c
++++ b/drivers/input/touchscreen/touch.c
+@@ -93,10 +93,10 @@
+         pr_err("[TP]panel_data.test_limit_name kzalloc error\n");
+     }
+ 
+-    if (strstr(saved_command_line, "dsi_oplus19696boe_nt36672c_1080_2400_90fps_vid")) {
++    if (strstr(saved_command_line, "19696boe_nt36672c_1080_2400_90fps_vid")) {
+         panel_data->tp_type = TP_BOE;
+     }
+-    if (strstr(saved_command_line, "dsi_oplus19696jdi_nt36672c_1080_2400_90fps_vid")) {
++    if (strstr(saved_command_line, "19696jdi_nt36672c_1080_2400_90fps_vid")) {
+         panel_data->tp_type = TP_JDI;
+     }
+     if (panel_data->tp_type == TP_UNKNOWN) {
+@@ -111,15 +111,15 @@
+     }
+     strcpy(panel_data->manufacture_info.manufacture, vendor);
+     /*support for 20261 ft3518*/
+-    if (strstr(saved_command_line, "dsi_oplus20261samsung_ams643xf01_1080_2400_cmd_display")) {
++    if (strstr(saved_command_line, "20261samsung_ams643xf01_1080_2400_cmd_display")) {
+         snprintf(panel_data->fw_name, MAX_FW_NAME_LENGTH,
+             "tp/%d/FW_%s_%s_NEW.img",
+             g_tp_prj_id, panel_data->chip_name, vendor);
+-    } else if (strstr(saved_command_line, "dsi_oplus19365samsung_ams643xf01_1080_2400_cmd_display")) {
++    } else if (strstr(saved_command_line, "19365samsung_ams643xf01_1080_2400_cmd_display")) {
+         snprintf(panel_data->fw_name, MAX_FW_NAME_LENGTH,
+             "tp/%d/FW_%s_%s_NEW.img",
+             g_tp_prj_id, panel_data->chip_name, vendor);
+-    } else if (strstr(saved_command_line, "dsi_oplus18097samsung")) {
++    } else if (strstr(saved_command_line, "18097samsung")) {
+         snprintf(panel_data->fw_name, MAX_FW_NAME_LENGTH,
+             "tp/%d/FW_%s_%s_TMP.img",
+             g_tp_prj_id, panel_data->chip_name, vendor);
+@@ -178,14 +178,14 @@
+ 		}
+ 	}
+ 
+-    if (strstr(saved_command_line, "dsi_oplus19365samsung")) {
++    if (strstr(saved_command_line, "19365samsung")) {
+         memcpy(panel_data->manufacture_info.version, "0xbd3320000", 11);
+     }
+ 
+-    if (strstr(saved_command_line, "dsi_oplus19567samsung_amb655uv01_1080_2400_cmd_display")) {
++    if (strstr(saved_command_line, "19567samsung_amb655uv01_1080_2400_cmd_display")) {
+         memcpy(panel_data->manufacture_info.version, "0xad1220000", 11);
+     }
+-    if (strstr(saved_command_line, "dsi_oplus20261samsung_ams643xf01_1080_2400_cmd_display")) {
++    if (strstr(saved_command_line, "20261samsung_ams643xf01_1080_2400_cmd_display")) {
+         memcpy(panel_data->manufacture_info.version, "0xbd3650000", 11);
+     }
+     if (g_tp_prj_id == 0x206B1){

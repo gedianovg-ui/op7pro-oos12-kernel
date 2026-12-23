@@ -287,6 +287,18 @@ Play Integrity; стабильность, глубокий сон, произв�
      дроп переименовал их в `oplus_*`; патч добавляет `drivers/misc/oos12_h41_compat.c`
      с обёртками и экспортом `oppo_*` (иначе `Unknown symbol` у vendor-модулей).
   3. `module_sig_check()` принимает модули с чужим ключом при `MODULE_SIG_FORCE=n`.
+- **Совместимость с legacy-свойствами DT `oppo,*` (`0004-oos12.1-h41-oppo-dt-prop-compat.patch`)**:
+  в стоковом DTBO H.41 свойства панели по-прежнему называются с префиксом `oppo,`
+  (`oppo,mdss-dsi-vendor-name = "S6E3HC2"`, `oppo,mdss-dsi-manufacture`,
+  `oppo,dsi-fod-brightness`, `oppo,dsi-dc-brightness`), а публичное дерево ищет
+  только `oplus,*`. Из-за этого имя панели сбрасывалось в `PanelVendorDummy`
+  (ломались ветки seed/decoupling для OP7Pro и информация `lcd` для userspace,
+  из-за чего не включался 90 Гц), а таблицы яркости FOD/DC-dimming не парсились
+  (`oplus,dsi-fod-brightness not found`). Патч добавляет fallback `oplus,X` →
+  `oppo,X` в `dsi_parser.h` (обёртки для `of_*`, основной путь при
+  `CONFIG_DSI_PARSER=n`) и в `dsi_parser.c` (`dsi_parser_search_property`), а в
+  `touch.c` имена панелей из cmdline (`dsi_oplus…` / `dsi_oppo…`) сравниваются
+  без префикса вендора.
 - **Продовый конфиг**: `scripts/build.sh` повторяет `vendor/debugfs.config`
   (`DEBUG_FS=n`, `PAGE_OWNER=n`) и сверяет итоговый `.config` с конфигом стокового
   `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`).
@@ -324,6 +336,7 @@ patches/4.14/0000-oos12.1-build-fixes.patch                # фиксы Clang 13
 patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 (vendor-тачскрин, все этапы)
 patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
 patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместимость со стоковыми .ko H.41 (все этапы)
+patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойств DT oppo,* → oplus,* (все этапы)
 dist/                                     # артефакты (в .gitignore)
 ```
 

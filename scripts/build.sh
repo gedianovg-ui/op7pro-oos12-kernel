@@ -228,6 +228,23 @@ apply_build_fixes() {
       warn "H.41 vendor module compatibility patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Stock OOS 12.1 (H.41) DTBO still uses the legacy "oppo," prefix for the
+  # panel properties (oppo,mdss-dsi-vendor-name = S6E3HC2,
+  # oppo,dsi-fod-brightness, oppo,dsi-dc-brightness, ...), while the public
+  # kernel tree only looks up "oplus,". Without this patch the panel vendor
+  # name falls back to "PanelVendorDummy" (breaking OP7Pro seed/decoupling
+  # paths and the lcd info exposed to userspace) and the FOD/DC-dimming
+  # brightness tables are never parsed.
+  log "Applying OOS 12.1 (H.41) legacy oppo, DT property compatibility patch"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "H.41 oppo DT property compatibility patch failed on $KERNEL_SHA"
+      fi
+      warn "H.41 oppo DT property compatibility patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fix is applied to the real vendor path instead.
