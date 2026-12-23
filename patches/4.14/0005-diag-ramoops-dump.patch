@@ -1,0 +1,226 @@
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -3,6 +3,7 @@
+ # Makefile for misc devices that really don't fit anywhere else.
+ #
+ 
++obj-y				+= oos12_diag_ramoops.o
+ obj-$(CONFIG_IBM_ASM)		+= ibmasm/
+ obj-$(CONFIG_AD525X_DPOT)	+= ad525x_dpot.o
+ obj-$(CONFIG_AD525X_DPOT_I2C)	+= ad525x_dpot-i2c.o
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -1129,6 +1129,14 @@
+  * auditing, e.g. in cases where a lock must be held for the check but
+  * should be released for the auditing.
+  */
++/*
++ * DIAG-ONLY (patched together with drivers/misc/oos12_diag_ramoops.c):
++ * when set, every SELinux permission check succeeds. Used for a few
++ * milliseconds while the diag driver writes the ramoops snapshot into
++ * /data/local/tmp, which the kernel domain is otherwise not allowed to do.
++ */
++int oos_diag_selinux_bypass;
++
+ inline int avc_has_perm_noaudit(struct selinux_state *state,
+ 				u32 ssid, u32 tsid,
+ 				u16 tclass, u32 requested,
+@@ -1142,6 +1150,12 @@
+ 
+ 	BUG_ON(!requested);
+ 
++	if (unlikely(oos_diag_selinux_bypass)) {
++		memset(avd, 0, sizeof(*avd));
++		avd->allowed = requested;
++		return 0;
++	}
++
+ 	rcu_read_lock();
+ 
+ 	node = avc_lookup(state->avc, ssid, tsid, tclass);
+--- /dev/null
++++ b/drivers/misc/oos12_diag_ramoops.c
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * DIAG-ONLY helper. Applied only to diagnostic builds (DIAG_DUMP=1 in
++ * scripts/build.sh), never to normal/production kernels.
++ *
++ * On OOS 12.1 /sys/fs/pstore is not readable from adb shell (SELinux), so a
++ * post-crash ramoops log cannot be pulled the usual way. This driver:
++ *
++ *  1. At core_initcall (before the ramoops driver's postcore_initcall touches
++ *     the zones) takes a raw snapshot of the ramoops reserved memory, so the
++ *     previous boot's panic record and console ring are preserved verbatim.
++ *  2. At late_initcall arms panic-on-hung-task, panic-on-oops and a 10 s
++ *     panic reboot timeout, so that a kernel hang turns into a panic with a
++ *     kmsg_dump into ramoops.
++ *  3. Once /data is mounted copies the snapshot to a world-readable file
++ *     /data/local/tmp/ramoops_prev.bin (SELinux AVC check is bypassed for
++ *     this single write via oos_diag_selinux_bypass).
++ *
++ * Workflow: flash diag boot.img -> reproduce the hang -> kernel panics and
++ * reboots -> the diag kernel boots again and writes the snapshot of the
++ * previous boot -> flash stock boot.img, unlock, adb pull the file.
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/mm.h>
++#include <linux/gfp.h>
++#include <linux/vmalloc.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/fs.h>
++#include <linux/file.h>
++#include <linux/delay.h>
++#include <linux/workqueue.h>
++#include <linux/jiffies.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/ioport.h>
++#include <linux/io.h>
++#include <linux/err.h>
++
++/* guacamole DTBO: ramoops@0xA9800000, reg = <0xa9800000 0x400000> */
++#define OOS_DIAG_RAMOOPS_PHYS_DEFAULT	0xa9800000ULL
++#define OOS_DIAG_RAMOOPS_SIZE_DEFAULT	0x400000UL
++#define OOS_DIAG_RAMOOPS_SIZE_MAX	(8UL * 1024 * 1024)
++#define OOS_DIAG_OUT_PATH		"/data/local/tmp/ramoops_prev.bin"
++#define OOS_DIAG_RETRY_INTERVAL_MS	2000
++#define OOS_DIAG_MAX_ATTEMPTS		90
++
++extern int oos_diag_selinux_bypass;
++extern unsigned int sysctl_hung_task_panic;
++extern int panic_on_oops;
++
++static void *oos_diag_snap;
++static size_t oos_diag_snap_size;
++static int oos_diag_attempts;
++static bool oos_diag_done;
++
++static void oos_diag_work_fn(struct work_struct *work);
++static DECLARE_DELAYED_WORK(oos_diag_work, oos_diag_work_fn);
++
++static int oos_diag_write_file(const char *path, const void *buf, size_t len)
++{
++	struct file *f;
++	loff_t pos = 0;
++	size_t done = 0;
++	int ret;
++
++	f = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++	if (IS_ERR(f))
++		return PTR_ERR(f);
++
++	while (done < len) {
++		size_t chunk = min_t(size_t, len - done, 128 * 1024);
++
++		ret = kernel_write(f, (const char *)buf + done, chunk, &pos);
++		if (ret < 0) {
++			filp_close(f, NULL);
++			return ret;
++		}
++		if (ret == 0) {
++			filp_close(f, NULL);
++			return -EIO;
++		}
++		done += ret;
++	}
++	vfs_fsync(f, 0);
++	filp_close(f, NULL);
++	return 0;
++}
++
++static void oos_diag_work_fn(struct work_struct *work)
++{
++	int ret;
++
++	if (oos_diag_done)
++		return;
++	if (!oos_diag_snap || !oos_diag_snap_size) {
++		oos_diag_done = true;
++		return;
++	}
++
++	oos_diag_attempts++;
++	oos_diag_selinux_bypass = 1;
++	ret = oos_diag_write_file(OOS_DIAG_OUT_PATH, oos_diag_snap,
++				  oos_diag_snap_size);
++	oos_diag_selinux_bypass = 0;
++
++	if (!ret) {
++		pr_info("oos_diag: wrote 0x%zx bytes of ramoops snapshot to %s (attempt %d)\n",
++			oos_diag_snap_size, OOS_DIAG_OUT_PATH, oos_diag_attempts);
++		oos_diag_done = true;
++		return;
++	}
++
++	if (oos_diag_attempts < OOS_DIAG_MAX_ATTEMPTS) {
++		pr_info("oos_diag: write attempt %d failed (%d), retrying\n",
++			oos_diag_attempts, ret);
++		schedule_delayed_work(&oos_diag_work,
++				      msecs_to_jiffies(OOS_DIAG_RETRY_INTERVAL_MS));
++	} else {
++		pr_warn("oos_diag: giving up after %d attempts (last error %d)\n",
++			oos_diag_attempts, ret);
++		oos_diag_done = true;
++	}
++}
++
++static void __init oos_diag_get_region(phys_addr_t *phys, size_t *size)
++{
++	struct device_node *np;
++	struct resource res;
++
++	*phys = OOS_DIAG_RAMOOPS_PHYS_DEFAULT;
++	*size = OOS_DIAG_RAMOOPS_SIZE_DEFAULT;
++
++	np = of_find_compatible_node(NULL, NULL, "ramoops");
++	if (np) {
++		if (!of_address_to_resource(np, 0, &res) && res.end >= res.start) {
++			size_t rs = resource_size(&res);
++
++			if (rs && rs <= OOS_DIAG_RAMOOPS_SIZE_MAX) {
++				*phys = res.start;
++				*size = rs;
++			}
++		}
++		of_node_put(np);
++	}
++}
++
++static int __init oos_diag_snapshot_init(void)
++{
++	phys_addr_t phys;
++	size_t size;
++	void *src;
++
++	oos_diag_get_region(&phys, &size);
++	src = phys_to_virt(phys);
++	oos_diag_snap = alloc_pages_exact(size, GFP_KERNEL);
++	if (!oos_diag_snap)
++		oos_diag_snap = vmalloc(size);
++	if (!oos_diag_snap) {
++		pr_err("oos_diag: cannot allocate 0x%zx snapshot buffer\n", size);
++		return 0;
++	}
++	memcpy(oos_diag_snap, src, size);
++	oos_diag_snap_size = size;
++	pr_info("oos_diag: snapshotted ramoops 0x%llx+0x%zx\n",
++		(unsigned long long)phys, size);
++	return 0;
++}
++core_initcall(oos_diag_snapshot_init);
++
++static int __init oos_diag_start(void)
++{
++	sysctl_hung_task_panic = 1;
++	panic_on_oops = 1;
++	panic_timeout = 10;
++	pr_info("oos_diag: hung_task_panic=1 oops=panic panic=10 armed\n");
++	schedule_delayed_work(&oos_diag_work, msecs_to_jiffies(3000));
++	return 0;
++}
++late_initcall(oos_diag_start);

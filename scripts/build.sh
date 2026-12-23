@@ -38,6 +38,15 @@ TOOLCHAIN="${TOOLCHAIN:-proton}"
 # Config: "production" applies the OnePlus production overrides and enforces
 # parity with the stock config; "defconfig" keeps the raw defconfig (experiments).
 CONFIG_MODE="${CONFIG_MODE:-production}"
+# DIAG_DUMP=1 adds the DIAG-ONLY ramoops dump driver (patch 0005): snapshots
+# the ramoops region at boot, arms hung_task_panic/oops=panic/panic=10 and
+# copies the snapshot to /data/local/tmp/ramoops_prev.bin once /data is up.
+# Never enable this for a normal/production kernel.
+DIAG_DUMP="${DIAG_DUMP:-0}"
+case "$DIAG_DUMP" in
+  1|true|TRUE|yes|YES) DIAG_DUMP=1 ;;
+  *)                   DIAG_DUMP=0 ;;
+esac
 
 # --- Pinned upstream revisions -------------------------------------------------
 # OnePlusOSS/android_kernel_oneplus_sm8150, branch oneplus/sm8150_s_12.1_op7pro
@@ -262,6 +271,16 @@ apply_build_fixes() {
 
 apply_stage_patches() {
   apply_build_fixes
+  if [ "$DIAG_DUMP" = "1" ]; then
+    warn "DIAG_DUMP=1: applying DIAG-ONLY ramoops dump driver (0005) — NOT for normal use"
+    log "Applying DIAG-ONLY ramoops dump patch"
+    (
+      cd "$KERNEL_SRC"
+      if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0005-diag-ramoops-dump.patch"; then
+        die "DIAG ramoops dump patch failed on $KERNEL_SHA"
+      fi
+    )
+  fi
   case "$STAGE" in
     stock)
       ;;
@@ -523,7 +542,9 @@ verify_build() {
 package_artifacts() {
   local image="$KERNEL_SRC/out/arch/arm64/boot/Image"
   local version_safe="${KERNEL_RELEASE//+/}"
-  local zip_name="OP7Pro-OOS12.1-${STAGE_LABEL}-${version_safe}-${BUILD_ID}.zip"
+  local diag_suffix=""
+  if [ "$DIAG_DUMP" = "1" ]; then diag_suffix="-diag"; fi
+  local zip_name="OP7Pro-OOS12.1-${STAGE_LABEL}${diag_suffix}-${version_safe}-${BUILD_ID}.zip"
   local zip_path="$DIST_DIR/$zip_name"
 
   log "Packaging AnyKernel3 zip: $zip_name"
@@ -554,6 +575,7 @@ defconfig=${KERNEL_DEFCONFIG}
 kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
+diag_dump=${DIAG_DUMP}
 production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n" || echo "none (raw defconfig)")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)

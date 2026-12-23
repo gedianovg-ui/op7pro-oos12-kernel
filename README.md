@@ -98,6 +98,51 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
 Прошивка: `fastboot flash boot boot_new.img` (на A/B попадёт в активный слот) или
 в TWRP → Install → Install Image → Boot. Перед прошивкой — бэкап стокового boot.
 
+## Диагностическая сборка: дамп ramoops после зависания (`diag_dump`)
+
+На стоковой OOS 12.1 `/sys/fs/pstore` недоступен из adb shell (SELinux:
+`ls: /sys/fs/pstore: Permission denied`), `dmesg` тоже закрыт, а adb на локскрине
+не авторизован до разблокировки — поэтому лог зависания нельзя снять обычным путём.
+Для этого в workflow есть отдельный флаг **`diag_dump`** (по умолчанию `false`;
+**никогда не включать для обычных сборок**): при `diag_dump = true` к ядру
+добавляется патч `0005-diag-ramoops-dump.patch` (драйвер
+`drivers/misc/oos12_diag_ramoops.c` + обход SELinux-проверки AVC на время записи):
+
+1. `core_initcall` (до `postcore_initcall` драйвера ramoops, который сбрасывает
+   заголовки зон): делает снимок всего региона ramoops (`0xa9800000 + 0x400000`
+   из DTBO, `ramoops@0xA9800000`) — panic-запись и консольное кольцо прошлой
+   загрузки сохраняются как есть.
+2. `late_initcall`: выставляет `sysctl_hung_task_panic=1`, `panic_on_oops=1`,
+   `panic_timeout=10` (то же, что `hung_task_panic=1 oops=panic panic=10` в
+   cmdline, но без перепаковки cmdline).
+3. Как только смонтирован `/data`: пишет снимок в
+   `/data/local/tmp/ramoops_prev.bin` (root:root 0644, читается из adb shell;
+   запись повторяется каждые 2 с до 3 минут, пока `/data` не появится).
+
+Порядок действий:
+
+1. Actions → Build kernel: `stage=stock`, `diag_dump=true` → артефакт
+   `...-stage1-stock-diag-4.14.180-perf-run<N>` (в имени zip есть `-diag`).
+2. Перепаковать `boot.img` с `Image` из артефакта
+   (`scripts/repack_boot.py`, cmdline можно не менять) и прошить.
+3. Дать устройству зависнуть (разблокировка → зависание). Ядро само уйдёт в
+   panic по `hung_task_panic`/`oops` и через 10 с перезагрузится (если зависание
+   не ловится как hung task — сработает аппаратный watchdog, но консольное
+   кольцо всё равно сохранится).
+4. После перезагрузки **подождать ~30 секунд на локскрине**: diag-ядро само
+   запишет `/data/local/tmp/ramoops_prev.bin` (в лог ядра печатается
+   `oos_diag: wrote ...`).
+5. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img`, загрузиться,
+   разблокировать, затем:
+   ```bash
+   adb pull /data/local/tmp/ramoops_prev.bin
+   python3 scripts/parse_ramoops_dump.py ramoops_prev.bin -o ramoops
+   ```
+   `parse_ramoops_dump.py` разбирает зоны `persistent_ram` (`sig 0x43474244`),
+   распаковывает запись `====<sec>.<usec>-C` (zlib) / `-D` и печатает
+   `ramoops.dmesg.txt` (panic-дамп с трейсами задач/стеками) и
+   `ramoops.console.txt` (хвост консольного кольца до зависания).
+
 ## Прошивка
 
 - Прошивать **zip из AnyKernel3** через TWRP (Install → выбрать zip) или через
@@ -331,12 +376,14 @@ Play Integrity; стабильность, глубокий сон, произв�
 .github/workflows/build-kernel.yml        # workflow сборки (stock / sukisu)
 scripts/build.sh                          # загрузка, патчи, сборка, упаковка
 scripts/verify-device.sh                  # read-only проверка прошитого ядра по adb
+scripts/parse_ramoops_dump.py             # разбор сырого дампа ramoops (diag-сборка)
 configs/oos12.1-stock-4.14.180-perf.config # конфиг стокового boot.img (эталон паритета)
 patches/4.14/0000-oos12.1-build-fixes.patch                # фиксы Clang 13 (дерево ядра, все этапы)
 patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 (vendor-тачскрин, все этапы)
 patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
 patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместимость со стоковыми .ko H.41 (все этапы)
 patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойств DT oppo,* → oplus,* (все этапы)
+patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops → /data/local/tmp/ramoops_prev.bin
 dist/                                     # артефакты (в .gitignore)
 ```
 
