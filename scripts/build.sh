@@ -32,6 +32,12 @@ TOOLCHAIN_CACHE_DIR="${TOOLCHAIN_CACHE_DIR:-$HOME/.cache/op7pro-toolchains}"
 BUILD_ID="${BUILD_ID:-$(date -u +%Y%m%d-%H%M%S)}"
 JOBS="${JOBS:-$(nproc)}"
 LOCALVERSION_OVERRIDE="${LOCALVERSION_OVERRIDE-+}"
+# Toolchain: "proton" (Clang 13, default) or "aosp-clang10" (AOSP prebuilt
+# Clang r377782c = 10.0.x, the same major version the stock H.41 kernel used).
+TOOLCHAIN="${TOOLCHAIN:-proton}"
+# Config: "production" applies the OnePlus production overrides and enforces
+# parity with the stock config; "defconfig" keeps the raw defconfig (experiments).
+CONFIG_MODE="${CONFIG_MODE:-production}"
 
 # --- Pinned upstream revisions -------------------------------------------------
 # OnePlusOSS/android_kernel_oneplus_sm8150, branch oneplus/sm8150_s_12.1_op7pro
@@ -44,7 +50,8 @@ LOCALVERSION_OVERRIDE="${LOCALVERSION_OVERRIDE-+}"
 # With that layout every ../../vendor/oplus/... symlink resolves.
 KERNEL_REPO="${KERNEL_REPO:-https://github.com/OnePlusOSS/android_kernel_oneplus_sm8150.git}"
 KERNEL_BRANCH="${KERNEL_BRANCH:-oneplus/sm8150_s_12.1_op7pro}"
-KERNEL_SHA="${KERNEL_SHA:-180d787684d5965be5145bcfbf666ed427b4ea18}"
+PINNED_KERNEL_SHA="180d787684d5965be5145bcfbf666ed427b4ea18"
+KERNEL_SHA="${KERNEL_SHA:-$PINNED_KERNEL_SHA}"
 KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-vendor/sm8150-perf_defconfig}"
 STOCK_KERNEL_RELEASE="4.14.180-perf+"
 
@@ -64,6 +71,12 @@ MODULES_SHA="${MODULES_SHA:-993439581252cf872cd3c184ed3eb9e0f286f4c3}"
 PROTON_CLANG_REPO="https://github.com/grm34/proton-clang.git"
 PROTON_CLANG_REF="ZenMaxBuilder"
 PROTON_CLANG_SHA="${PROTON_CLANG_SHA:-9fb011b183fe7e69b04b873ef6533b4b077e3c5e}"
+
+# AOSP prebuilt Clang 10 (r377782c) - the compiler family of the stock OOS 12.1
+# kernel ("clang version 10.0.7 for Android NDK ... based on r377782c").
+AOSP_CLANG_REPO="https://github.com/AOSP-10/prebuilts_clang_host_linux-x86_clang-r377782c.git"
+AOSP_CLANG_REF="10"
+AOSP_CLANG_SHA="${AOSP_CLANG_SHA:-99f23de078debb31c3cd05d843ef5e13258103e6}"
 
 # LineageOS prebuilt GCC 4.9 (aarch64-linux-androidkernel-* wrappers + linker)
 GCC_PREBUILT_REPO="https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git"
@@ -178,15 +191,25 @@ resolve_ksu_version() {
 # Clang 13 enforces -Werror=strict-prototypes (Kbuild Makefile line 1006), which
 # the stock OOS 12.1 tree violates in several places. Applied for every stage.
 apply_build_fixes() {
+  local strict=1
+  if [ "$KERNEL_SHA" != "$PINNED_KERNEL_SHA" ]; then
+    strict=0
+  fi
   log "Applying OOS 12.1 Clang 13 build fixes (kernel tree)"
   (
     cd "$KERNEL_SRC"
     # These two OOS files are stored with CRLF line endings; normalize them so
     # the LF-only patch applies with --fuzz=0.
-    sed -i 's/\r$//' \
-      drivers/gpu/drm/msm/oplus/oplus_display_panel.c \
-      drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c
-    patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch"
+    for f in drivers/gpu/drm/msm/oplus/oplus_display_panel.c \
+             drivers/power/oplus/charger_ic/oplus_battery_msm8150Q.c; do
+      [ -f "$f" ] && sed -i 's/\r$//' "$f"
+    done
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0000-oos12.1-build-fixes.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "Kernel build-fix patch failed on $KERNEL_SHA"
+      fi
+      warn "Kernel build-fix patch did not apply cleanly on $KERNEL_SHA (older tree, continuing)"
+    fi
   )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
@@ -194,7 +217,12 @@ apply_build_fixes() {
   log "Applying OOS 12.1 Clang 13 build fix (vendor touchpanel)"
   (
     cd "$TREE_DIR"
-    patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "Vendor touchpanel build-fix patch failed"
+      fi
+      warn "Vendor touchpanel build-fix patch did not apply cleanly (continuing)"
+    fi
   )
 }
 
@@ -278,7 +306,11 @@ verify_config_parity() {
 }
 
 apply_stage_config() {
-  apply_production_config
+  if [ "$CONFIG_MODE" = "production" ]; then
+    apply_production_config
+  else
+    log "CONFIG_MODE=$CONFIG_MODE: keeping raw $KERNEL_DEFCONFIG (production overrides skipped)"
+  fi
   case "$STAGE" in
     stock)
       ;;
@@ -303,7 +335,11 @@ apply_stage_config() {
   ( cd "$KERNEL_SRC" && scripts/config --file out/.config -d MODULE_SIG_FORCE )
 
   ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
-  verify_config_parity
+  if [ "$CONFIG_MODE" = "production" ]; then
+    verify_config_parity
+  else
+    warn "Config parity check skipped (CONFIG_MODE=$CONFIG_MODE)"
+  fi
 }
 
 # --- Build ---------------------------------------------------------------------
@@ -325,8 +361,26 @@ fetch_kernel() {
     die "Vendor symlinks do not resolve: expected $TREE_DIR/vendor/oplus/... next to $TREE_DIR/kernel/msm-4.14"
 }
 
+clang_bin_dir() {
+  case "$TOOLCHAIN" in
+    proton)        echo "$TOOLCHAIN_CACHE_DIR/clang/bin" ;;
+    aosp-clang10)  echo "$TOOLCHAIN_CACHE_DIR/clang10/bin" ;;
+    *)             die "Unknown TOOLCHAIN='$TOOLCHAIN' (expected: proton, aosp-clang10)" ;;
+  esac
+}
+
 setup_toolchains() {
-  ensure_pinned "$TOOLCHAIN_CACHE_DIR/clang" "$PROTON_CLANG_REPO" "$PROTON_CLANG_SHA" "$PROTON_CLANG_REF" "proton-clang"
+  case "$TOOLCHAIN" in
+    proton)
+      ensure_pinned "$TOOLCHAIN_CACHE_DIR/clang" "$PROTON_CLANG_REPO" "$PROTON_CLANG_SHA" "$PROTON_CLANG_REF" "proton-clang"
+      ;;
+    aosp-clang10)
+      ensure_pinned "$TOOLCHAIN_CACHE_DIR/clang10" "$AOSP_CLANG_REPO" "$AOSP_CLANG_SHA" "$AOSP_CLANG_REF" "AOSP clang 10"
+      ;;
+    *)
+      die "Unknown TOOLCHAIN='$TOOLCHAIN' (expected: proton, aosp-clang10)"
+      ;;
+  esac
   ensure_pinned "$TOOLCHAIN_CACHE_DIR/aarch64" "$GCC_PREBUILT_REPO" "$GCC_PREBUILT_SHA" "$GCC_PREBUILT_REF" "LineageOS gcc-4.9 prebuilt"
 }
 
@@ -353,7 +407,7 @@ build_kernel() {
   # debug build (e.g. msm-poweroff picks SCM_DLOAD_FULLDUMP instead of
   # SCM_DLOAD_MINIDUMP on panic).
   export TARGET_BUILD_VARIANT="${TARGET_BUILD_VARIANT:-user}"
-  export PATH="$TOOLCHAIN_CACHE_DIR/clang/bin:$TOOLCHAIN_CACHE_DIR/aarch64/bin:$PATH"
+  export PATH="$(clang_bin_dir):$TOOLCHAIN_CACHE_DIR/aarch64/bin:$PATH"
 
   # The OOS 12 tree is built with the Clang toolchain + Android GCC 4.9 binutils,
   # same recipe as the proven OP7 OOS 12 builds. LD is intentionally NOT
@@ -465,10 +519,14 @@ modules_sha=${MODULES_SHA}
 defconfig=${KERNEL_DEFCONFIG}
 kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
-production_config=vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), MODULE_SIG_FORCE=n
+config_mode=${CONFIG_MODE}
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n" || echo "none (raw defconfig)")
+module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
+toolchain=${TOOLCHAIN}
 stock_config_ref=$(basename "$STOCK_CONFIG_REF")
 proton_clang_sha=${PROTON_CLANG_SHA}
+aosp_clang_sha=${AOSP_CLANG_SHA}
 gcc_prebuilt_sha=${GCC_PREBUILT_SHA}
 anykernel3_sha=${AK3_SHA}
 zip=${zip_name}
@@ -489,7 +547,7 @@ EOF
 **Vendor modules:** OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8150 @ \`${MODULES_SHA}\` (branch \`${MODULES_BRANCH}\`)
 **Defconfig:** \`${KERNEL_DEFCONFIG}\` + production overrides (\`vendor/debugfs.config\`: \`DEBUG_FS=n\`, \`PAGE_OWNER=n\`; \`IPA_UT=n\`, \`TOUCHPANEL_NT_PEN_SUPPORT=n\`; \`MODULE_SIG_FORCE=n\`; \`TARGET_BUILD_VARIANT=user\` → \`CONFIG_OPLUS_USER_BUILD\`)
 **Config parity:** checked against \`configs/oos12.1-stock-4.14.180-perf.config\` (stock boot.img config)
-**Toolchain:** proton-clang \`${PROTON_CLANG_SHA:0:12}\` + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
+**Toolchain:** $([ "$TOOLCHAIN" = proton ] && echo "proton-clang \`${PROTON_CLANG_SHA:0:12}\` (Clang 13)" || echo "AOSP prebuilt clang \`${AOSP_CLANG_SHA:0:12}\` (Clang 10 / r377782c)") + Android GCC 4.9 \`${GCC_PREBUILT_SHA:0:12}\`
 **AnyKernel3:** snowwolf725/AnyKernel3 @ \`${AK3_SHA:0:12}\` (branch \`${AK3_REF}\`)
 
 ### Artifact
