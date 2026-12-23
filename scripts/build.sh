@@ -211,6 +211,23 @@ apply_build_fixes() {
       warn "Kernel build-fix patch did not apply cleanly on $KERNEL_SHA (older tree, continuing)"
     fi
   )
+  # Stock OOS 12.1 H.41 vendor modules (/vendor/lib/modules) were built against
+  # OnePlus' internal kernel tree: their genksyms CRCs differ from the public OSS
+  # source for ~70% of exported symbols (ABI and struct layouts are identical),
+  # and they import the legacy "oppo_*" names that the public tree renamed to
+  # "oplus_*". Without this patch every vendor module is rejected with
+  # "disagrees about version of symbol module_layout" / "Unknown symbol",
+  # which leaves audio/ADSP dead (audioserver timeouts, system_server watchdog).
+  log "Applying OOS 12.1 (H.41) stock vendor module compatibility patch"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "H.41 vendor module compatibility patch failed on $KERNEL_SHA"
+      fi
+      warn "H.41 vendor module compatibility patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fix is applied to the real vendor path instead.

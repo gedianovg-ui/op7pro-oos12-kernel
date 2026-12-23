@@ -272,8 +272,21 @@ Play Integrity; стабильность, глубокий сон, произв�
   автосгенерированным ключом сборки. С `MODULE_SIG_FORCE=y` ядро отклоняло бы
   стоковые модули (`EKEYREJECTED`). Теперь они загружаются с taint-сообщением
   `module verification failed ... tainting kernel` (это нормально), а `vermagic`
-  совпадает (`4.14.180-perf+`). Если в `dmesg` есть `disagrees about version` или
-  `Unknown symbol` — это уже несовпадение ABI, сообщите лог.
+  совпадает (`4.14.180-perf+`).
+- **Совместимость со стоковыми vendor-модулями H.41 (`0003-oos12.1-h41-vendor-module-compat.patch`)**:
+  стоковое ядро H.41 собрано из внутреннего дерева OnePlus, поэтому:
+  1. genksyms-CRC экспортируемых символов отличаются от публичного OSS-дропа H.40
+     у ~70% символов (включая `module_layout`: `0xcadd18c7` против `0xa9c6dadd`);
+     ABI и layout структур при этом совпадают (сверено по дизассемблированию).
+     Патч делает `check_version()` терпимым к несовпадению CRC (иначе **все** `.ko`
+     из `/vendor/lib/modules` отклоняются с `disagrees about version of symbol
+     module_layout` → мёртвый звук/ADSP, `audioserver` timeout, watchdog
+     system_server, зависания).
+  2. стоковое ядро экспортирует старые имена `oppo_*` (`get_Oppo_Boot_Mode`,
+     `oppo_display_register_client`, `oppo_parse_motor_info` и т.д.), а публичный
+     дроп переименовал их в `oplus_*`; патч добавляет `drivers/misc/oos12_h41_compat.c`
+     с обёртками и экспортом `oppo_*` (иначе `Unknown symbol` у vendor-модулей).
+  3. `module_sig_check()` принимает модули с чужим ключом при `MODULE_SIG_FORCE=n`.
 - **Продовый конфиг**: `scripts/build.sh` повторяет `vendor/debugfs.config`
   (`DEBUG_FS=n`, `PAGE_OWNER=n`) и сверяет итоговый `.config` с конфигом стокового
   `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`).
@@ -310,6 +323,7 @@ configs/oos12.1-stock-4.14.180-perf.config # конфиг стокового boo
 patches/4.14/0000-oos12.1-build-fixes.patch                # фиксы Clang 13 (дерево ядра, все этапы)
 patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 (vendor-тачскрин, все этапы)
 patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
+patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместимость со стоковыми .ko H.41 (все этапы)
 dist/                                     # артефакты (в .gitignore)
 ```
 

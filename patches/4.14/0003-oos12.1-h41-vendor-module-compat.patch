@@ -1,0 +1,145 @@
+--- a/kernel/module.c
++++ b/kernel/module.c
+@@ -1294,7 +1294,7 @@
+ 
+ 	/* No versions at all?  modprobe --force does this. */
+ 	if (versindex == 0)
+-		return try_to_force_load(mod, symname) == 0;
++		return 1;
+ 
+ 	versions = (void *) sechdrs[versindex].sh_addr;
+ 	num_versions = sechdrs[versindex].sh_size
+@@ -1322,9 +1322,15 @@
+ 	return 1;
+ 
+ bad_version:
+-	pr_warn("%s: disagrees about version of symbol %s\n",
++	/*
++	 * OOS 12.1 (H.41) stock vendor modules were built against OnePlus'
++	 * internal kernel tree, whose genksyms CRCs differ from the public
++	 * OSS source for most exported symbols (ABI and struct layouts are
++	 * identical).  Tolerate the mismatch so /vendor/lib/modules loads.
++	 */
++	pr_debug("%s: disagrees about version of symbol %s\n",
+ 	       info->name, symname);
+-	return 0;
++	return 1;
+ }
+ 
+ static inline int check_modstruct_version(const struct load_info *info,
+@@ -2809,8 +2815,11 @@
+ 		return 0;
+ 	}
+ 
+-	/* Not having a signature is only an error if we're strict. */
+-	if (err == -ENOKEY && !sig_enforce)
++	/*
++	 * With enforcement off accept unsigned modules and modules signed
++	 * with a foreign key (stock OnePlus vendor modules).
++	 */
++	if (!sig_enforce)
+ 		err = 0;
+ 
+ 	return err;
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -110,3 +110,5 @@
+ #ifdef OPLUS_FEATURE_MM_ULTRASOUND
+ obj-$(CONFIG_AUDIO_SENSOR) += audio_sensor.o
+ #endif
++
++obj-y				+= oos12_h41_compat.o
+--- /dev/null
++++ b/drivers/misc/oos12_h41_compat.c
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * OOS 12.1 (H.41) stock vendor module compatibility exports.
++ *
++ * The OnePlus stock kernel for OxygenOS 12.1 H.41 exports the legacy
++ * "oppo_*" symbol names, while the public OSS kernel source (H.40 drop) has
++ * renamed the very same functions to "oplus_*".  The stock vendor modules in
++ * /vendor/lib/modules import the oppo_* names, so export thin wrappers under
++ * both names.  Signatures follow the original definitions; CRC checks in
++ * kernel/module.c are relaxed for the same reason.
++ */
++#include <linux/module.h>
++#include <linux/notifier.h>
++#include <linux/types.h>
++
++extern unsigned int get_Oplus_Boot_Mode(void);
++unsigned int get_Oppo_Boot_Mode(void)
++{
++	return get_Oplus_Boot_Mode();
++}
++EXPORT_SYMBOL(get_Oppo_Boot_Mode);
++
++extern bool oplus_daily_build(void);
++bool oppo_daily_build(void)
++{
++	return oplus_daily_build();
++}
++EXPORT_SYMBOL(oppo_daily_build);
++
++extern uint32_t get_oplus_feature(int index);
++uint32_t get_oppo_feature(int index)
++{
++	return get_oplus_feature(index);
++}
++EXPORT_SYMBOL(get_oppo_feature);
++
++extern int oplus_display_register_client(struct notifier_block *nb);
++int oppo_display_register_client(struct notifier_block *nb)
++{
++	return oplus_display_register_client(nb);
++}
++EXPORT_SYMBOL(oppo_display_register_client);
++
++extern int oplus_display_unregister_client(struct notifier_block *nb);
++int oppo_display_unregister_client(struct notifier_block *nb)
++{
++	return oplus_display_unregister_client(nb);
++}
++EXPORT_SYMBOL(oppo_display_unregister_client);
++
++extern int get_oplus_display_power_status(void);
++int get_oppo_display_power_status(void)
++{
++	return get_oplus_display_power_status();
++}
++EXPORT_SYMBOL(get_oppo_display_power_status);
++
++extern int get_oplus_display_scene(void);
++int get_oppo_display_scene(void)
++{
++	return get_oplus_display_scene();
++}
++EXPORT_SYMBOL(get_oppo_display_scene);
++
++extern int oplus_display_get_resolution(unsigned int *xres, unsigned int *yres);
++int oppo_display_get_resolution(unsigned int *xres, unsigned int *yres)
++{
++	return oplus_display_get_resolution(xres, yres);
++}
++EXPORT_SYMBOL(oppo_display_get_resolution);
++
++extern void oplus_parse_motor_info(void *chip);
++void oppo_parse_motor_info(void *chip)
++{
++	oplus_parse_motor_info(chip);
++}
++EXPORT_SYMBOL(oppo_parse_motor_info);
++
++extern void oplus_m1120_reconfig(void *chip);
++void oppo_m1120_reconfig(void *chip)
++{
++	oplus_m1120_reconfig(chip);
++}
++EXPORT_SYMBOL(oppo_m1120_reconfig);
++
++extern void oplus_switch_fulldump(int on);
++void oppo_switch_fulldump(int on)
++{
++	oplus_switch_fulldump(on);
++}
++EXPORT_SYMBOL(oppo_switch_fulldump);
