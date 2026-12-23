@@ -109,15 +109,23 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
 `drivers/misc/oos12_diag_ramoops.c` + обход SELinux-проверки AVC на время записи):
 
 1. `core_initcall` (до `postcore_initcall` драйвера ramoops, который сбрасывает
-   заголовки зон): делает снимок всего региона ramoops (`0xa9800000 + 0x400000`
-   из DTBO, `ramoops@0xA9800000`) — panic-запись и консольное кольцо прошлой
-   загрузки сохраняются как есть.
-2. `late_initcall`: выставляет `sysctl_hung_task_panic=1`, `panic_on_oops=1`,
-   `panic_timeout=10` (то же, что `hung_task_panic=1 oops=panic panic=10` в
-   cmdline, но без перепаковки cmdline).
-3. Как только смонтирован `/data`: пишет снимок в
-   `/data/local/tmp/ramoops_prev.bin` (root:root 0644, читается из adb shell;
-   запись повторяется каждые 2 с до 3 минут, пока `/data` не появится).
+   заголовки зон): делает снимок региона ramoops из живого DT (fallback
+   `0xa9800000 + 0x400000` из `recovery_dtbo`) — panic-запись и консольное
+   кольцо прошлой загрузки сохраняются как есть; если адрес из живого DT
+   отличается от `0xa9800000`, снимается и он.
+2. `late_initcall`: `sysctl_hung_task_timeout_secs = 15`; `hung_task_panic`
+   остаётся `0` (паника не нужна: она отключает прерывания, и запись лога на
+   диск уже не сделать). `khungtaskd` просто печатает стеки зависших задач.
+3. Раз в секунду (как только смонтирован `/data`): копирует весь буфер
+   `printk` (128 КиБ, через `oos_diag_kmsg_snapshot()` в `kernel/printk/printk.c`)
+   в `/data/local/tmp/oos_kmsg_0.txt` / `oos_kmsg_1.txt` по очереди с `fsync`.
+   На первой успешной записи после загрузки прошлая пара сохраняется в
+   `oos_kmsg_prev_0.txt` / `oos_kmsg_prev_1.txt` — это лог зависшей загрузки
+   (hung-task стеки и последние сообщения ядра).
+4. Один раз за загрузку: `/data/local/tmp/oos_diag_info.txt` (cmdline,
+   `memstart_addr`, узел `ramoops` в живом DT, состав `/reserved-memory`),
+   `/data/local/tmp/oos_live_dt.txt` (текстовый дамп живого device tree,
+   база + применённые оверлеи) и `ramoops_prev.bin` / `ramoops_a9800000.bin`.
 
 Порядок действий:
 
@@ -125,23 +133,29 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    `...-stage1-stock-diag-4.14.180-perf-run<N>` (в имени zip есть `-diag`).
 2. Перепаковать `boot.img` с `Image` из артефакта
    (`scripts/repack_boot.py`, cmdline можно не менять) и прошить.
-3. Дать устройству зависнуть (разблокировка → зависание). Ядро само уйдёт в
-   panic по `hung_task_panic`/`oops` и через 10 с перезагрузится (если зависание
-   не ловится как hung task — сработает аппаратный watchdog, но консольное
-   кольцо всё равно сохранится).
-4. После перезагрузки **подождать ~30 секунд на локскрине**: diag-ядро само
-   запишет `/data/local/tmp/ramoops_prev.bin` (в лог ядра печатается
-   `oos_diag: wrote ...`).
-5. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img`, загрузиться,
+3. Дать устройству зависнуть (разблокировка → зависание), подождать ~90 с
+   (через ~15–30 с после зависания `khungtaskd` напечатает стеки, писатель
+   сбросит их на диск). Можно дождаться автоперезагрузки по watchdog или
+   перезагрузиться вручную.
+4. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img`, загрузиться,
    разблокировать, затем:
    ```bash
+   adb shell ls -la /data/local/tmp/
+   adb pull /data/local/tmp/oos_kmsg_0.txt
+   adb pull /data/local/tmp/oos_kmsg_1.txt
+   adb pull /data/local/tmp/oos_kmsg_prev_0.txt
+   adb pull /data/local/tmp/oos_kmsg_prev_1.txt
+   adb pull /data/local/tmp/oos_diag_info.txt
+   adb pull /data/local/tmp/oos_live_dt.txt
    adb pull /data/local/tmp/ramoops_prev.bin
    python3 scripts/parse_ramoops_dump.py ramoops_prev.bin -o ramoops
    ```
    `parse_ramoops_dump.py` разбирает зоны `persistent_ram` (`sig 0x43474244`),
    распаковывает запись `====<sec>.<usec>-C` (zlib) / `-D` и печатает
    `ramoops.dmesg.txt` (panic-дамп с трейсами задач/стеками) и
-   `ramoops.console.txt` (хвост консольного кольца до зависания).
+   `ramoops.console.txt` (хвост консольного кольца до зависания). Если
+   `ramoops_prev.bin` не содержит сигнатур `DBGC`, значит на устройстве
+   ramoops не активен — тогда лог берётся из `oos_kmsg_*.txt`.
 
 ## Прошивка
 
@@ -383,7 +397,7 @@ patches/4.14/0001-oos12.1-vendor-touchpanel-build-fix.patch # фикс Clang 13 
 patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для OOS 12.1 (этап 2)
 patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместимость со стоковыми .ko H.41 (все этапы)
 patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойств DT oppo,* → oplus,* (все этапы)
-patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops → /data/local/tmp/ramoops_prev.bin
+patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops + kmsg/DT дамп в /data/local/tmp
 dist/                                     # артефакты (в .gitignore)
 ```
 

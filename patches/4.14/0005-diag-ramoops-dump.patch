@@ -38,30 +38,104 @@
  	rcu_read_lock();
  
  	node = avc_lookup(state->avc, ssid, tsid, tclass);
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -1492,6 +1492,59 @@
+ 	return len;
+ }
+ 
++/*
++ * DIAG-ONLY (patched together with drivers/misc/oos12_diag_ramoops.c):
++ * copy the tail of the kernel log ring buffer (plain text, newest records
++ * that fit) into a kernel buffer.
++ */
++int oos_diag_kmsg_snapshot(char *buf, size_t size, size_t *outlen)
++{
++	unsigned long flags;
++	struct printk_log *msg;
++	u64 seq;
++	u32 idx;
++	size_t total = 0, len = 0;
++
++	if (!buf || !size || !outlen)
++		return -EINVAL;
++
++	logbuf_lock_irqsave(flags);
++
++	seq = log_first_seq;
++	idx = log_first_idx;
++	while (seq < log_next_seq) {
++		msg = log_from_idx(idx);
++		total += msg_print_text(msg, false, NULL, 0);
++		idx = log_next(idx);
++		seq++;
++	}
++
++	seq = log_first_seq;
++	idx = log_first_idx;
++	while (total > size && seq < log_next_seq) {
++		msg = log_from_idx(idx);
++		total -= msg_print_text(msg, false, NULL, 0);
++		idx = log_next(idx);
++		seq++;
++	}
++
++	while (seq < log_next_seq && len < size) {
++		size_t n;
++
++		msg = log_from_idx(idx);
++		n = msg_print_text(msg, false, buf + len, size - len);
++		idx = log_next(idx);
++		seq++;
++		if (!n)
++			break;
++		len += n;
++	}
++
++	logbuf_unlock_irqrestore(flags);
++	*outlen = len;
++	return 0;
++}
++
+ int do_syslog(int type, char __user *buf, int len, int source)
+ {
+ 	bool clear = false;
 --- /dev/null
 +++ b/drivers/misc/oos12_diag_ramoops.c
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,447 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * DIAG-ONLY helper. Applied only to diagnostic builds (DIAG_DUMP=1 in
 + * scripts/build.sh), never to normal/production kernels.
 + *
-+ * On OOS 12.1 /sys/fs/pstore is not readable from adb shell (SELinux), so a
-+ * post-crash ramoops log cannot be pulled the usual way. This driver:
++ * On OOS 12.1 /sys/fs/pstore is not readable from adb shell (SELinux) and
++ * adb is not authorized until the device is unlocked (which is exactly when
++ * the debugged kernel freezes), so crash logs cannot be pulled the usual way.
++ * This driver collects several independent channels into /data/local/tmp:
 + *
-+ *  1. At core_initcall (before the ramoops driver's postcore_initcall touches
-+ *     the zones) takes a raw snapshot of the ramoops reserved memory, so the
-+ *     previous boot's panic record and console ring are preserved verbatim.
-+ *  2. At late_initcall arms panic-on-hung-task, panic-on-oops and a 10 s
-+ *     panic reboot timeout, so that a kernel hang turns into a panic with a
-+ *     kmsg_dump into ramoops.
-+ *  3. Once /data is mounted copies the snapshot to a world-readable file
-+ *     /data/local/tmp/ramoops_prev.bin (SELinux AVC check is bypassed for
-+ *     this single write via oos_diag_selinux_bypass).
++ *  1. ramoops_prev.bin / ramoops_a9800000.bin: raw snapshot of the ramoops
++ *     reserved memory taken at core_initcall (before the ramoops driver's
++ *     postcore_initcall touches the zones), i.e. the previous boot's panic
++ *     record and console ring if ramoops is actually active on this device.
++ *  2. oos_kmsg_0.txt / oos_kmsg_1.txt: full kernel log ring buffer (128 KiB),
++ *     rewritten every second (alternating files, fsync'ed). Works without
++ *     ramoops: hung-task reports, oopses and the last messages before a
++ *     silent hang are on disk within a second. On the next boot the previous
++ *     boot's pair is first copied to oos_kmsg_prev_0.txt / _1.txt.
++ *  3. oos_diag_info.txt: cmdline, memstart_addr, live DT ramoops node lookup
++ *     and /reserved-memory layout as seen by the running kernel.
++ *  4. oos_live_dt.txt: text dump of the live (merged base + overlay) device
++ *     tree.
 + *
-+ * Workflow: flash diag boot.img -> reproduce the hang -> kernel panics and
-+ * reboots -> the diag kernel boots again and writes the snapshot of the
-+ * previous boot -> flash stock boot.img, unlock, adb pull the file.
++ * hung_task_timeout_secs is lowered to 15 s and hung_task_panic is kept 0,
++ * so khungtaskd only *prints* the blocked-task stacks (no panic -> no
++ * IRQ-disabled context), giving the periodic log writer time to flush them.
++ *
++ * SELinux AVC checks are bypassed for a few milliseconds around each write
++ * (oos_diag_selinux_bypass in security/selinux/avc.c): the kernel domain is
++ * not allowed to create files in /data/local/tmp otherwise, and
++ * CONFIG_SECURITY_SELINUX_DEVELOP is not set so permissive mode is not
++ * available.
 + */
 +
 +#include <linux/kernel.h>
@@ -82,28 +156,50 @@
 +#include <linux/ioport.h>
 +#include <linux/io.h>
 +#include <linux/err.h>
++#include <asm/memory.h>
 +
-+/* guacamole DTBO: ramoops@0xA9800000, reg = <0xa9800000 0x400000> */
++/* guacamole DTBO (recovery_dtbo): ramoops@0xA9800000, reg = <0xa9800000 0x400000> */
 +#define OOS_DIAG_RAMOOPS_PHYS_DEFAULT	0xa9800000ULL
 +#define OOS_DIAG_RAMOOPS_SIZE_DEFAULT	0x400000UL
 +#define OOS_DIAG_RAMOOPS_SIZE_MAX	(8UL * 1024 * 1024)
-+#define OOS_DIAG_OUT_PATH		"/data/local/tmp/ramoops_prev.bin"
-+#define OOS_DIAG_RETRY_INTERVAL_MS	2000
-+#define OOS_DIAG_MAX_ATTEMPTS		90
++#define OOS_DIAG_DIR			"/data/local/tmp/"
++#define OOS_DIAG_RAMOOPS_OUT		OOS_DIAG_DIR "ramoops_prev.bin"
++#define OOS_DIAG_RAMOOPS_ALT_OUT	OOS_DIAG_DIR "ramoops_a9800000.bin"
++#define OOS_DIAG_INFO_OUT		OOS_DIAG_DIR "oos_diag_info.txt"
++#define OOS_DIAG_DT_OUT			OOS_DIAG_DIR "oos_live_dt.txt"
++#define OOS_DIAG_KMSG_0			OOS_DIAG_DIR "oos_kmsg_0.txt"
++#define OOS_DIAG_KMSG_1			OOS_DIAG_DIR "oos_kmsg_1.txt"
++#define OOS_DIAG_KMSG_PREV_0		OOS_DIAG_DIR "oos_kmsg_prev_0.txt"
++#define OOS_DIAG_KMSG_PREV_1		OOS_DIAG_DIR "oos_kmsg_prev_1.txt"
++#define OOS_DIAG_KMSG_BUF_SIZE		(512 * 1024)
++#define OOS_DIAG_INFO_BUF_SIZE		(64 * 1024)
++#define OOS_DIAG_DT_BUF_SIZE		(2 * 1024 * 1024)
++#define OOS_DIAG_KMSG_INTERVAL_MS	1000
++#define OOS_DIAG_HUNG_TASK_TIMEOUT	15
 +
 +extern int oos_diag_selinux_bypass;
-+extern unsigned int sysctl_hung_task_panic;
-+extern int panic_on_oops;
++extern int oos_diag_kmsg_snapshot(char *buf, size_t size, size_t *outlen);
++extern unsigned long sysctl_hung_task_timeout_secs;
++extern s64 memstart_addr;
 +
 +static void *oos_diag_snap;
 +static size_t oos_diag_snap_size;
-+static int oos_diag_attempts;
-+static bool oos_diag_done;
++static phys_addr_t oos_diag_snap_phys;
++static bool oos_diag_snap_is_dt;
++static void *oos_diag_snap_alt;
++static size_t oos_diag_snap_alt_size;
++
++static char *oos_diag_kmsg_buf;
++static char *oos_diag_info_buf;
++static char *oos_diag_dt_buf;
++static bool oos_diag_ready;
++static unsigned int oos_diag_kmsg_parity;
++static bool oos_diag_wait_logged;
 +
 +static void oos_diag_work_fn(struct work_struct *work);
 +static DECLARE_DELAYED_WORK(oos_diag_work, oos_diag_work_fn);
 +
-+static int oos_diag_write_file(const char *path, const void *buf, size_t len)
++static int oos_diag_write_raw(const char *path, const void *buf, size_t len)
 +{
 +	struct file *f;
 +	loff_t pos = 0;
@@ -118,13 +214,11 @@
 +		size_t chunk = min_t(size_t, len - done, 128 * 1024);
 +
 +		ret = kernel_write(f, (const char *)buf + done, chunk, &pos);
-+		if (ret < 0) {
++		if (ret <= 0) {
++			if (ret == 0)
++				ret = -EIO;
 +			filp_close(f, NULL);
 +			return ret;
-+		}
-+		if (ret == 0) {
-+			filp_close(f, NULL);
-+			return -EIO;
 +		}
 +		done += ret;
 +	}
@@ -133,49 +227,199 @@
 +	return 0;
 +}
 +
-+static void oos_diag_work_fn(struct work_struct *work)
++static int oos_diag_write(const char *path, const void *buf, size_t len)
 +{
 +	int ret;
 +
-+	if (oos_diag_done)
-+		return;
-+	if (!oos_diag_snap || !oos_diag_snap_size) {
-+		oos_diag_done = true;
-+		return;
-+	}
-+
-+	oos_diag_attempts++;
 +	oos_diag_selinux_bypass = 1;
-+	ret = oos_diag_write_file(OOS_DIAG_OUT_PATH, oos_diag_snap,
-+				  oos_diag_snap_size);
++	ret = oos_diag_write_raw(path, buf, len);
 +	oos_diag_selinux_bypass = 0;
-+
-+	if (!ret) {
-+		pr_info("oos_diag: wrote 0x%zx bytes of ramoops snapshot to %s (attempt %d)\n",
-+			oos_diag_snap_size, OOS_DIAG_OUT_PATH, oos_diag_attempts);
-+		oos_diag_done = true;
-+		return;
-+	}
-+
-+	if (oos_diag_attempts < OOS_DIAG_MAX_ATTEMPTS) {
-+		pr_info("oos_diag: write attempt %d failed (%d), retrying\n",
-+			oos_diag_attempts, ret);
-+		schedule_delayed_work(&oos_diag_work,
-+				      msecs_to_jiffies(OOS_DIAG_RETRY_INTERVAL_MS));
-+	} else {
-+		pr_warn("oos_diag: giving up after %d attempts (last error %d)\n",
-+			oos_diag_attempts, ret);
-+		oos_diag_done = true;
-+	}
++	return ret;
 +}
 +
-+static void __init oos_diag_get_region(phys_addr_t *phys, size_t *size)
++static int oos_diag_read_file(const char *path, char *buf, size_t max,
++			      size_t *len)
++{
++	struct file *f;
++	loff_t pos = 0;
++	ssize_t n;
++
++	f = filp_open(path, O_RDONLY, 0);
++	if (IS_ERR(f))
++		return PTR_ERR(f);
++	n = kernel_read(f, buf, max, &pos);
++	filp_close(f, NULL);
++	if (n < 0)
++		return n;
++	*len = n;
++	return 0;
++}
++
++static void oos_diag_bprintf(char **p, size_t *rem, const char *fmt, ...)
++{
++	va_list args;
++	int n;
++
++	if (!*rem)
++		return;
++	va_start(args, fmt);
++	n = vsnprintf(*p, *rem, fmt, args);
++	va_end(args);
++	if (n < 0)
++		return;
++	if ((size_t)n >= *rem) {
++		*p += *rem;
++		*rem = 0;
++		return;
++	}
++	*p += n;
++	*rem -= n;
++}
++
++/* Keep the previous boot's log pair (only if no preserved pair exists yet). */
++static void oos_diag_preserve_prev(void)
++{
++	static const char * const pairs[2][2] = {
++		{ OOS_DIAG_KMSG_0, OOS_DIAG_KMSG_PREV_0 },
++		{ OOS_DIAG_KMSG_1, OOS_DIAG_KMSG_PREV_1 },
++	};
++	char *tmp = oos_diag_kmsg_buf;
++	size_t len;
++	int i;
++
++	oos_diag_selinux_bypass = 1;
++	if (oos_diag_read_file(pairs[0][1], tmp, OOS_DIAG_KMSG_BUF_SIZE, &len) == 0) {
++		oos_diag_selinux_bypass = 0;
++		return;
++	}
++	for (i = 0; i < 2; i++) {
++		if (oos_diag_read_file(pairs[i][0], tmp, OOS_DIAG_KMSG_BUF_SIZE, &len) == 0)
++			oos_diag_write_raw(pairs[i][1], tmp, len);
++	}
++	oos_diag_selinux_bypass = 0;
++}
++
++static void oos_diag_dump_node(struct device_node *np, int depth, char **p,
++			       size_t *rem)
++{
++	struct property *pp;
++	struct device_node *c;
++
++	if (!*rem)
++		return;
++	oos_diag_bprintf(p, rem, "%*s%s {\n", depth * 2, "", of_node_full_name(np));
++
++	for_each_property_of_node(np, pp) {
++		const unsigned char *v = pp->value;
++		int i, len = pp->length;
++		bool is_str = len > 0;
++
++		for (i = 0; i < len; i++) {
++			unsigned char ch = v[i];
++
++			if (!ch)
++				break;
++			if ((ch < 0x20 && ch != '\t' && ch != '\n') || ch > 0x7e) {
++				is_str = false;
++				break;
++			}
++		}
++		if (is_str) {
++			int slen = strnlen((const char *)v, len);
++			char tmp[200];
++			int j, k = 0;
++
++			for (j = 0; j < slen && k < (int)sizeof(tmp) - 1; j++)
++				tmp[k++] = (v[j] == '\n') ? ' ' : v[j];
++			tmp[k] = 0;
++			oos_diag_bprintf(p, rem, "%*s  %s = \"%s\"\n",
++					 depth * 2, "", pp->name, tmp);
++		} else {
++			oos_diag_bprintf(p, rem, "%*s  %s =", depth * 2, "",
++					 pp->name);
++			for (i = 0; i < len && i < 64; i++)
++				oos_diag_bprintf(p, rem, " %02x", v[i]);
++			if (len > 64)
++				oos_diag_bprintf(p, rem, " ... (%d bytes)", len);
++			oos_diag_bprintf(p, rem, "\n");
++		}
++	}
++	for_each_child_of_node(np, c)
++		oos_diag_dump_node(c, depth + 1, p, rem);
++	oos_diag_bprintf(p, rem, "%*s}\n", depth * 2, "");
++}
++
++static void oos_diag_build_info(void)
++{
++	char *p = oos_diag_info_buf;
++	size_t rem = OOS_DIAG_INFO_BUF_SIZE;
++	struct device_node *np;
++	struct resource res;
++
++	oos_diag_bprintf(&p, &rem, "oos_diag info\n");
++	oos_diag_bprintf(&p, &rem, "cmdline: %s\n",
++			 saved_command_line ? saved_command_line : "(null)");
++	oos_diag_bprintf(&p, &rem, "memstart_addr: 0x%llx\n",
++			 (unsigned long long)memstart_addr);
++	oos_diag_bprintf(&p, &rem,
++			 "ramoops snapshot: phys=0x%llx size=0x%zx from_dt=%d\n",
++			 (unsigned long long)oos_diag_snap_phys,
++			 oos_diag_snap_size, oos_diag_snap_is_dt);
++
++	np = of_find_compatible_node(NULL, NULL, "ramoops");
++	if (np) {
++		if (!of_address_to_resource(np, 0, &res))
++			oos_diag_bprintf(&p, &rem,
++					 "DT ramoops node: %s reg=0x%llx+0x%llx\n",
++					 of_node_full_name(np),
++					 (unsigned long long)res.start,
++					 (unsigned long long)resource_size(&res));
++		else
++			oos_diag_bprintf(&p, &rem,
++					 "DT ramoops node: %s (of_address_to_resource failed)\n",
++					 of_node_full_name(np));
++		of_node_put(np);
++	} else {
++		oos_diag_bprintf(&p, &rem,
++				 "DT ramoops node: NOT FOUND (fallback 0x%llx)\n",
++				 (unsigned long long)OOS_DIAG_RAMOOPS_PHYS_DEFAULT);
++	}
++
++	np = of_find_node_by_path("/reserved-memory");
++	if (np) {
++		struct device_node *c;
++
++		oos_diag_bprintf(&p, &rem, "reserved-memory children:\n");
++		for_each_child_of_node(np, c) {
++			struct resource r;
++
++			if (!of_address_to_resource(c, 0, &r))
++				oos_diag_bprintf(&p, &rem,
++						 "  %s reg=0x%llx+0x%llx%s%s%s\n",
++						 of_node_full_name(c),
++						 (unsigned long long)r.start,
++						 (unsigned long long)resource_size(&r),
++						 of_get_property(c, "no-map", NULL) ? " no-map" : "",
++						 of_get_property(c, "reusable", NULL) ? " reusable" : "",
++						 of_get_property(c, "status", NULL) ? " status" : "");
++			else
++				oos_diag_bprintf(&p, &rem, "  %s (no reg)\n",
++						 of_node_full_name(c));
++		}
++		of_node_put(np);
++	}
++	oos_diag_info_buf[OOS_DIAG_INFO_BUF_SIZE - 1] = 0;
++}
++
++static void __init oos_diag_get_region(phys_addr_t *phys, size_t *size,
++				       bool *from_dt)
 +{
 +	struct device_node *np;
 +	struct resource res;
 +
 +	*phys = OOS_DIAG_RAMOOPS_PHYS_DEFAULT;
 +	*size = OOS_DIAG_RAMOOPS_SIZE_DEFAULT;
++	*from_dt = false;
 +
 +	np = of_find_compatible_node(NULL, NULL, "ramoops");
 +	if (np) {
@@ -185,6 +429,7 @@
 +			if (rs && rs <= OOS_DIAG_RAMOOPS_SIZE_MAX) {
 +				*phys = res.start;
 +				*size = rs;
++				*from_dt = true;
 +			}
 +		}
 +		of_node_put(np);
@@ -195,10 +440,9 @@
 +{
 +	phys_addr_t phys;
 +	size_t size;
-+	void *src;
++	bool from_dt;
 +
-+	oos_diag_get_region(&phys, &size);
-+	src = phys_to_virt(phys);
++	oos_diag_get_region(&phys, &size, &from_dt);
 +	oos_diag_snap = alloc_pages_exact(size, GFP_KERNEL);
 +	if (!oos_diag_snap)
 +		oos_diag_snap = vmalloc(size);
@@ -206,21 +450,103 @@
 +		pr_err("oos_diag: cannot allocate 0x%zx snapshot buffer\n", size);
 +		return 0;
 +	}
-+	memcpy(oos_diag_snap, src, size);
++	memcpy(oos_diag_snap, phys_to_virt(phys), size);
 +	oos_diag_snap_size = size;
-+	pr_info("oos_diag: snapshotted ramoops 0x%llx+0x%zx\n",
-+		(unsigned long long)phys, size);
++	oos_diag_snap_phys = phys;
++	oos_diag_snap_is_dt = from_dt;
++	pr_info("oos_diag: snapshotted ramoops 0x%llx+0x%zx (dt=%d)\n",
++		(unsigned long long)phys, size, from_dt);
++
++	if (phys != OOS_DIAG_RAMOOPS_PHYS_DEFAULT) {
++		oos_diag_snap_alt = alloc_pages_exact(OOS_DIAG_RAMOOPS_SIZE_DEFAULT,
++						      GFP_KERNEL);
++		if (!oos_diag_snap_alt)
++			oos_diag_snap_alt = vmalloc(OOS_DIAG_RAMOOPS_SIZE_DEFAULT);
++		if (oos_diag_snap_alt) {
++			memcpy(oos_diag_snap_alt,
++			       phys_to_virt(OOS_DIAG_RAMOOPS_PHYS_DEFAULT),
++			       OOS_DIAG_RAMOOPS_SIZE_DEFAULT);
++			oos_diag_snap_alt_size = OOS_DIAG_RAMOOPS_SIZE_DEFAULT;
++		}
++	}
 +	return 0;
 +}
 +core_initcall(oos_diag_snapshot_init);
 +
++static void oos_diag_work_fn(struct work_struct *work)
++{
++	size_t len = 0;
++	const char *kmsg_path;
++
++	if (!oos_diag_ready) {
++		int ret;
++
++		ret = oos_diag_write(OOS_DIAG_INFO_OUT, "probe\n", 6);
++		if (ret) {
++			if (!oos_diag_wait_logged) {
++				pr_info("oos_diag: waiting for /data (%d)\n", ret);
++				oos_diag_wait_logged = true;
++			}
++			goto resched;
++		}
++
++		oos_diag_preserve_prev();
++		oos_diag_build_info();
++		oos_diag_write(OOS_DIAG_INFO_OUT, oos_diag_info_buf,
++			       strlen(oos_diag_info_buf));
++
++		{
++			struct device_node *root = of_find_node_by_path("/");
++			char *p = oos_diag_dt_buf;
++			size_t rem = OOS_DIAG_DT_BUF_SIZE - 1;
++
++			if (root) {
++				oos_diag_dump_node(root, 0, &p, &rem);
++				*p = 0;
++				of_node_put(root);
++				oos_diag_write(OOS_DIAG_DT_OUT, oos_diag_dt_buf,
++					       strlen(oos_diag_dt_buf));
++			}
++		}
++
++		if (oos_diag_snap && oos_diag_snap_size) {
++			ret = oos_diag_write(OOS_DIAG_RAMOOPS_OUT,
++					     oos_diag_snap, oos_diag_snap_size);
++			pr_info("oos_diag: ramoops snapshot write: %d\n", ret);
++		}
++		if (oos_diag_snap_alt && oos_diag_snap_alt_size)
++			oos_diag_write(OOS_DIAG_RAMOOPS_ALT_OUT,
++				       oos_diag_snap_alt,
++				       oos_diag_snap_alt_size);
++
++		oos_diag_ready = true;
++		pr_info("oos_diag: /data ready, kmsg snapshots active\n");
++	}
++
++	kmsg_path = (oos_diag_kmsg_parity++ & 1) ? OOS_DIAG_KMSG_1 : OOS_DIAG_KMSG_0;
++	if (!oos_diag_kmsg_snapshot(oos_diag_kmsg_buf, OOS_DIAG_KMSG_BUF_SIZE, &len) &&
++	    len)
++		oos_diag_write(kmsg_path, oos_diag_kmsg_buf, len);
++
++resched:
++	schedule_delayed_work(&oos_diag_work,
++			      msecs_to_jiffies(OOS_DIAG_KMSG_INTERVAL_MS));
++}
++
 +static int __init oos_diag_start(void)
 +{
-+	sysctl_hung_task_panic = 1;
-+	panic_on_oops = 1;
-+	panic_timeout = 10;
-+	pr_info("oos_diag: hung_task_panic=1 oops=panic panic=10 armed\n");
-+	schedule_delayed_work(&oos_diag_work, msecs_to_jiffies(3000));
++	oos_diag_kmsg_buf = vmalloc(OOS_DIAG_KMSG_BUF_SIZE);
++	oos_diag_info_buf = vzalloc(OOS_DIAG_INFO_BUF_SIZE);
++	oos_diag_dt_buf = vmalloc(OOS_DIAG_DT_BUF_SIZE);
++	if (!oos_diag_kmsg_buf || !oos_diag_info_buf || !oos_diag_dt_buf) {
++		pr_err("oos_diag: buffer allocation failed\n");
++		return 0;
++	}
++	if (sysctl_hung_task_timeout_secs > OOS_DIAG_HUNG_TASK_TIMEOUT)
++		sysctl_hung_task_timeout_secs = OOS_DIAG_HUNG_TASK_TIMEOUT;
++	pr_info("oos_diag: armed (kmsg snapshot every %d ms, hung_task_timeout=%lu)\n",
++		OOS_DIAG_KMSG_INTERVAL_MS, sysctl_hung_task_timeout_secs);
++	schedule_delayed_work(&oos_diag_work, msecs_to_jiffies(1000));
 +	return 0;
 +}
 +late_initcall(oos_diag_start);
