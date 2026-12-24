@@ -50,7 +50,11 @@ on:
         type: boolean
         default: true
       diag_dump:
-        description: "DIAG-ONLY: add the ramoops dump driver (arms hung_task_panic/oops=panic/panic=10, copies previous-boot ramoops to /data/local/tmp/ramoops_prev.bin)"
+        description: "DIAG-ONLY: add the ramoops/kmsg/panic dump driver (writes previous-boot logs to /data/local/tmp)"
+        type: boolean
+        default: false
+      diag_lockdep:
+        description: "DIAG-ONLY (needs diag_dump): enable lockdep (PROVE_LOCKING) + spinlock-bug panic, skip config parity"
         type: boolean
         default: false
 
@@ -75,6 +79,7 @@ jobs:
       TOOLCHAIN: ${{ inputs.toolchain }}
       CONFIG_MODE: ${{ inputs.config_mode }}
       DIAG_DUMP: ${{ inputs.diag_dump && '1' || '0' }}
+      DIAG_LOCKDEP: ${{ inputs.diag_lockdep && '1' || '0' }}
       LOCALVERSION_OVERRIDE: ${{ inputs.localversion }}
       BUILD_ID: ${{ inputs.build_id || format('run{0}', github.run_number) }}
       PROTON_CLANG_SHA: 9fb011b183fe7e69b04b873ef6533b4b077e3c5e

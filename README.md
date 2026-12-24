@@ -119,9 +119,10 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
 3. Раз в секунду (как только смонтирован `/data`): копирует весь буфер
    `printk` (128 КиБ, через `oos_diag_kmsg_snapshot()` в `kernel/printk/printk.c`)
    в `/data/local/tmp/oos_kmsg_0.txt` / `oos_kmsg_1.txt` по очереди с `fsync`.
-   На первой успешной записи после загрузки прошлая пара сохраняется в
-   `oos_kmsg_prev_0.txt` / `oos_kmsg_prev_1.txt` — это лог зависшей загрузки
-   (hung-task стеки и последние сообщения ядра).
+   На первой успешной записи после загрузки прошлая пара **всегда**
+   перезаписывает `oos_kmsg_prev_0.txt` / `oos_kmsg_prev_1.txt` — это лог
+   ровно предыдущей загрузки (то есть зависшей, если текущая загрузка идёт
+   после неё).
 4. Один раз за загрузку: `/data/local/tmp/oos_diag_info.txt` (cmdline,
    `memstart_addr`, узел `ramoops` в живом DT, состав `/reserved-memory`),
    `/data/local/tmp/oos_live_dt.txt` (текстовый дамп живого device tree,
@@ -134,6 +135,18 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    На следующей загрузке прошлый файл сохраняется как `oos_panic_prev.txt`.
    Если после зависания `oos_panic.txt` пуст — значит это не panic (дедлок
    спинлоков/аппаратный стоп), а не «паника без лога».
+6. Печать отчётов lockdep/BUG/oops: каждая строка `printk` проверяется на
+   маркеры (`circular locking dependency`, `possible recursive locking`,
+   `BUG: spinlock`, `kernel BUG at`, `Unable to handle kernel`, ...). После
+   первого маркера в течение 5 с `vprintk_emit()` сам сбрасывает буфер в
+   `/data/local/tmp/oos_flush.txt` (не чаще раза в 50 мс) с той же CPU,
+   которая печатает отчёт — так отчёт lockdep успевает лечь на диск ещё до
+   того, как CPU уйдёт в спин на залоченном локе.
+7. Флаг **`diag_lockdep`** (workflow, требует `diag_dump=true`): включает
+   `CONFIG_PROVE_LOCKING` (за собой тянет `LOCKDEP`, `DEBUG_LOCK_ALLOC`,
+   `DEBUG_SPINLOCK`, `DEBUG_MUTEXES`), переключает действие на spinlock-bug с
+   watchdog bite на panic (чтобы panic notifier поймал отчёт) и пропускает
+   проверку parity конфига. Суффикс артефакта — `-lockdep`.
 
 Порядок действий:
 
@@ -156,6 +169,7 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    adb pull /data/local/tmp/oos_kmsg_prev_1.txt
    adb pull /data/local/tmp/oos_panic.txt
    adb pull /data/local/tmp/oos_panic_prev.txt
+   adb pull /data/local/tmp/oos_flush.txt
    adb pull /data/local/tmp/oos_diag_info.txt
    adb pull /data/local/tmp/oos_live_dt.txt
    adb pull /data/local/tmp/ramoops_prev.bin

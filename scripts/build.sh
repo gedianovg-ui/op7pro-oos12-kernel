@@ -47,6 +47,16 @@ case "$DIAG_DUMP" in
   1|true|TRUE|yes|YES) DIAG_DUMP=1 ;;
   *)                   DIAG_DUMP=0 ;;
 esac
+# DIAG_LOCKDEP=1 (requires DIAG_DUMP=1) enables lockdep (PROVE_LOCKING, which
+# selects LOCKDEP + DEBUG_LOCK_ALLOC + DEBUG_SPINLOCK + DEBUG_MUTEXES) and
+# switches the spinlock-bug action from a watchdog bite to a panic so the
+# DIAG_DUMP panic notifier captures the report. Config parity is skipped.
+# DIAG-ONLY, never enable for normal builds.
+DIAG_LOCKDEP="${DIAG_LOCKDEP:-0}"
+case "$DIAG_LOCKDEP" in
+  1|true|TRUE|yes|YES) DIAG_LOCKDEP=1 ;;
+  *)                   DIAG_LOCKDEP=0 ;;
+esac
 
 # --- Pinned upstream revisions -------------------------------------------------
 # OnePlusOSS/android_kernel_oneplus_sm8150, branch oneplus/sm8150_s_12.1_op7pro
@@ -379,6 +389,16 @@ apply_stage_config() {
       ;;
   esac
 
+  if [ "$DIAG_LOCKDEP" = "1" ]; then
+    if [ "$DIAG_DUMP" != "1" ]; then
+      die "DIAG_LOCKDEP=1 requires DIAG_DUMP=1"
+    fi
+    warn "DIAG_LOCKDEP=1: enabling lockdep (PROVE_LOCKING + spinlock-bug panic) — DIAG ONLY"
+    ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
+        -e PROVE_LOCKING \
+        -d DEBUG_SPINLOCK_BITE_ON_BUG -e DEBUG_SPINLOCK_PANIC_ON_BUG )
+  fi
+
   # Stock OOS 12.1 modules in /vendor/lib/modules are signed with OnePlus's
   # private key, while CONFIG_MODULE_SIG_ALL signs our own modules with a fresh
   # key generated at build time. With MODULE_SIG_FORCE=y (stock defconfig) the
@@ -388,10 +408,10 @@ apply_stage_config() {
   ( cd "$KERNEL_SRC" && scripts/config --file out/.config -d MODULE_SIG_FORCE )
 
   ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
-  if [ "$CONFIG_MODE" = "production" ]; then
+  if [ "$CONFIG_MODE" = "production" ] && [ "$DIAG_LOCKDEP" != "1" ]; then
     verify_config_parity
   else
-    warn "Config parity check skipped (CONFIG_MODE=$CONFIG_MODE)"
+    warn "Config parity check skipped (CONFIG_MODE=$CONFIG_MODE, DIAG_LOCKDEP=$DIAG_LOCKDEP)"
   fi
 }
 
@@ -544,6 +564,7 @@ package_artifacts() {
   local version_safe="${KERNEL_RELEASE//+/}"
   local diag_suffix=""
   if [ "$DIAG_DUMP" = "1" ]; then diag_suffix="-diag"; fi
+  if [ "$DIAG_LOCKDEP" = "1" ]; then diag_suffix="${diag_suffix}-lockdep"; fi
   local zip_name="OP7Pro-OOS12.1-${STAGE_LABEL}${diag_suffix}-${version_safe}-${BUILD_ID}.zip"
   local zip_path="$DIST_DIR/$zip_name"
 
@@ -576,6 +597,7 @@ kernel_release=${KERNEL_RELEASE}
 localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
+diag_lockdep=${DIAG_LOCKDEP}
 production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n" || echo "none (raw defconfig)")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
