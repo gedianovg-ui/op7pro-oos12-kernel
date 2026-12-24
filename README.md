@@ -126,6 +126,14 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    `memstart_addr`, узел `ramoops` в живом DT, состав `/reserved-memory`),
    `/data/local/tmp/oos_live_dt.txt` (текстовый дамп живого device tree,
    база + применённые оверлеи) и `ramoops_prev.bin` / `ramoops_a9800000.bin`.
+5. Panic notifier: при `panic()` (BUG(), явный panic, фатальный oops в
+   прерывании) ядро отключает прерывания и останавливает остальные CPU, и
+   периодический писатель уже не успевает сбросить лог. Notifier на паникующем
+   CPU пишет причину паники и весь буфер `printk` (вместе с oops/panic-стеком)
+   в заранее открытый `/data/local/tmp/oos_panic.txt` и делает `fsync`.
+   На следующей загрузке прошлый файл сохраняется как `oos_panic_prev.txt`.
+   Если после зависания `oos_panic.txt` пуст — значит это не panic (дедлок
+   спинлоков/аппаратный стоп), а не «паника без лога».
 
 Порядок действий:
 
@@ -137,14 +145,17 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    (через ~15–30 с после зависания `khungtaskd` напечатает стеки, писатель
    сбросит их на диск). Можно дождаться автоперезагрузки по watchdog или
    перезагрузиться вручную.
-4. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img`, загрузиться,
-   разблокировать, затем:
+4. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img` (или
+   `boot_magisk.img` — стоковое ядро + Magisk, тогда `/sys/fs/pstore` и
+   `dmesg` доступны через `su -c`), загрузиться, разблокировать, затем:
    ```bash
    adb shell ls -la /data/local/tmp/
    adb pull /data/local/tmp/oos_kmsg_0.txt
    adb pull /data/local/tmp/oos_kmsg_1.txt
    adb pull /data/local/tmp/oos_kmsg_prev_0.txt
    adb pull /data/local/tmp/oos_kmsg_prev_1.txt
+   adb pull /data/local/tmp/oos_panic.txt
+   adb pull /data/local/tmp/oos_panic_prev.txt
    adb pull /data/local/tmp/oos_diag_info.txt
    adb pull /data/local/tmp/oos_live_dt.txt
    adb pull /data/local/tmp/ramoops_prev.bin
@@ -155,7 +166,7 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    `ramoops.dmesg.txt` (panic-дамп с трейсами задач/стеками) и
    `ramoops.console.txt` (хвост консольного кольца до зависания). Если
    `ramoops_prev.bin` не содержит сигнатур `DBGC`, значит на устройстве
-   ramoops не активен — тогда лог берётся из `oos_kmsg_*.txt`.
+   ramoops не активен — тогда лог берётся из `oos_kmsg_*.txt` / `oos_panic*.txt`.
 
 ## Прошивка
 

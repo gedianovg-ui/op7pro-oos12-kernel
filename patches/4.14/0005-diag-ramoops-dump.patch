@@ -102,7 +102,7 @@
  	bool clear = false;
 --- /dev/null
 +++ b/drivers/misc/oos12_diag_ramoops.c
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,546 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * DIAG-ONLY helper. Applied only to diagnostic builds (DIAG_DUMP=1 in
@@ -126,6 +126,15 @@
 + *     and /reserved-memory layout as seen by the running kernel.
 + *  4. oos_live_dt.txt: text dump of the live (merged base + overlay) device
 + *     tree.
++ *  5. oos_panic.txt: panic notifier. When the kernel calls panic() (BUG(),
++ *     panic(), fatal exception in interrupt, ...), panic() disables IRQs,
++ *     stops the other CPUs and prints the panic message + stack trace into
++ *     the ring buffer, which the periodic writer can no longer flush to
++ *     disk. The notifier runs on the panicking CPU right after
++ *     smp_send_stop(), writes the panic reason and the full ring buffer
++ *     (including the oops/panic text) into a file that was opened in
++ *     advance, and fsyncs it. On the next boot the previous boot's panic
++ *     file is preserved as oos_panic_prev.txt before the new one is opened.
 + *
 + * hung_task_timeout_secs is lowered to 15 s and hung_task_panic is kept 0,
 + * so khungtaskd only *prints* the blocked-task stacks (no panic -> no
@@ -156,6 +165,7 @@
 +#include <linux/ioport.h>
 +#include <linux/io.h>
 +#include <linux/err.h>
++#include <linux/notifier.h>
 +#include <asm/memory.h>
 +
 +/* guacamole DTBO (recovery_dtbo): ramoops@0xA9800000, reg = <0xa9800000 0x400000> */
@@ -171,6 +181,8 @@
 +#define OOS_DIAG_KMSG_1			OOS_DIAG_DIR "oos_kmsg_1.txt"
 +#define OOS_DIAG_KMSG_PREV_0		OOS_DIAG_DIR "oos_kmsg_prev_0.txt"
 +#define OOS_DIAG_KMSG_PREV_1		OOS_DIAG_DIR "oos_kmsg_prev_1.txt"
++#define OOS_DIAG_PANIC_OUT		OOS_DIAG_DIR "oos_panic.txt"
++#define OOS_DIAG_PANIC_PREV_OUT		OOS_DIAG_DIR "oos_panic_prev.txt"
 +#define OOS_DIAG_KMSG_BUF_SIZE		(512 * 1024)
 +#define OOS_DIAG_INFO_BUF_SIZE		(64 * 1024)
 +#define OOS_DIAG_DT_BUF_SIZE		(2 * 1024 * 1024)
@@ -192,6 +204,9 @@
 +static char *oos_diag_kmsg_buf;
 +static char *oos_diag_info_buf;
 +static char *oos_diag_dt_buf;
++static char *oos_diag_panic_buf;
++static struct file *oos_diag_panic_filp;
++static bool oos_diag_panic_done;
 +static bool oos_diag_ready;
 +static unsigned int oos_diag_kmsg_parity;
 +static bool oos_diag_wait_logged;
@@ -298,6 +313,85 @@
 +	}
 +	oos_diag_selinux_bypass = 0;
 +}
++
++static void oos_diag_panic_preserve_prev(void)
++{
++	char *tmp = oos_diag_panic_buf;
++	size_t len;
++
++	if (!tmp)
++		return;
++	oos_diag_selinux_bypass = 1;
++	if (oos_diag_read_file(OOS_DIAG_PANIC_OUT, tmp, OOS_DIAG_KMSG_BUF_SIZE,
++			       &len) == 0 && len) {
++		oos_diag_write_raw(OOS_DIAG_PANIC_PREV_OUT, tmp, len);
++		pr_info("oos_diag: preserved previous panic log (%zu bytes)\n", len);
++	}
++	oos_diag_selinux_bypass = 0;
++}
++
++static void oos_diag_panic_open(void)
++{
++	if (oos_diag_panic_filp)
++		return;
++	oos_diag_selinux_bypass = 1;
++	oos_diag_panic_filp = filp_open(OOS_DIAG_PANIC_OUT,
++					O_WRONLY | O_CREAT | O_TRUNC, 0644);
++	if (IS_ERR(oos_diag_panic_filp))
++		oos_diag_panic_filp = NULL;
++	oos_diag_selinux_bypass = 0;
++}
++
++/*
++ * Runs in panic() on the panicking CPU after smp_send_stop(): IRQs are off
++ * and the other CPUs are stopped, so this is the last chance to get the
++ * panic message + ring buffer onto disk. First the panic reason is written
++ * and fsync'ed (does not touch any printk lock), then the ring buffer is
++ * snapshotted and appended.
++ */
++static int oos_diag_panic_notify(struct notifier_block *nb, unsigned long event,
++				 void *data)
++{
++	const char *reason = data ? (const char *)data : "(unknown)";
++	loff_t pos = 0;
++	size_t len = 0;
++	int n;
++
++	if (oos_diag_panic_done || !oos_diag_panic_buf)
++		return NOTIFY_DONE;
++	oos_diag_panic_done = true;
++
++	oos_diag_selinux_bypass = 1;
++	if (!oos_diag_panic_filp) {
++		oos_diag_panic_filp = filp_open(OOS_DIAG_PANIC_OUT,
++						O_WRONLY | O_CREAT | O_TRUNC,
++						0644);
++		if (IS_ERR(oos_diag_panic_filp))
++			oos_diag_panic_filp = NULL;
++	}
++	if (!oos_diag_panic_filp) {
++		oos_diag_selinux_bypass = 0;
++		return NOTIFY_DONE;
++	}
++
++	n = scnprintf(oos_diag_panic_buf, 256, "OOS_DIAG PANIC: %s\n", reason);
++	if (n > 0) {
++		kernel_write(oos_diag_panic_filp, oos_diag_panic_buf, n, &pos);
++		vfs_fsync(oos_diag_panic_filp, 0);
++	}
++
++	if (!oos_diag_kmsg_snapshot(oos_diag_panic_buf, OOS_DIAG_KMSG_BUF_SIZE,
++				    &len) && len) {
++		kernel_write(oos_diag_panic_filp, oos_diag_panic_buf, len, &pos);
++		vfs_fsync(oos_diag_panic_filp, 0);
++	}
++	oos_diag_selinux_bypass = 0;
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block oos_diag_panic_nb = {
++	.notifier_call = oos_diag_panic_notify,
++};
 +
 +static void oos_diag_dump_node(struct device_node *np, int depth, char **p,
 +			       size_t *rem)
@@ -491,6 +585,8 @@
 +		}
 +
 +		oos_diag_preserve_prev();
++		oos_diag_panic_preserve_prev();
++		oos_diag_panic_open();
 +		oos_diag_build_info();
 +		oos_diag_write(OOS_DIAG_INFO_OUT, oos_diag_info_buf,
 +			       strlen(oos_diag_info_buf));
@@ -538,12 +634,15 @@
 +	oos_diag_kmsg_buf = vmalloc(OOS_DIAG_KMSG_BUF_SIZE);
 +	oos_diag_info_buf = vzalloc(OOS_DIAG_INFO_BUF_SIZE);
 +	oos_diag_dt_buf = vmalloc(OOS_DIAG_DT_BUF_SIZE);
-+	if (!oos_diag_kmsg_buf || !oos_diag_info_buf || !oos_diag_dt_buf) {
++	oos_diag_panic_buf = vmalloc(OOS_DIAG_KMSG_BUF_SIZE);
++	if (!oos_diag_kmsg_buf || !oos_diag_info_buf || !oos_diag_dt_buf ||
++	    !oos_diag_panic_buf) {
 +		pr_err("oos_diag: buffer allocation failed\n");
 +		return 0;
 +	}
 +	if (sysctl_hung_task_timeout_secs > OOS_DIAG_HUNG_TASK_TIMEOUT)
 +		sysctl_hung_task_timeout_secs = OOS_DIAG_HUNG_TASK_TIMEOUT;
++	atomic_notifier_chain_register(&panic_notifier_list, &oos_diag_panic_nb);
 +	pr_info("oos_diag: armed (kmsg snapshot every %d ms, hung_task_timeout=%lu)\n",
 +		OOS_DIAG_KMSG_INTERVAL_MS, sysctl_hung_task_timeout_secs);
 +	schedule_delayed_work(&oos_diag_work, msecs_to_jiffies(1000));
