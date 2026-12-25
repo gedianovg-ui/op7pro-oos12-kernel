@@ -378,6 +378,16 @@ Userspace: модуль `susfs4ksu-module` v1.5.2+ (поддерживает SUS
 Play Integrity; стабильность, глубокий сон, производительность; отдельно —
 `mnt_id reorder` (на non-GKI бывают bootloop'ы).
 
+## CPU: попытка менять таблицу частот (OSM LUT) — не вышло
+
+Проверено на устройстве (run25/run26): регистры OSM LUT (`FREQ_REG`/`VOLT_REG` в
+`/soc/qcom,cpucc`) защищены от записи со стороны AP — запрос записывается, но
+readback возвращает старые значения и на старте, и в рантайме (XPU/TZ; сам LUT
+правит только secure-сторона/CPR). Поэтому разгон, undervolt и свои ступени
+частот CPU невозможны; патчи 0010–0012 удалены. Доступно только штатное
+управление частотами в пределах стоковой таблицы через cpufreq
+(`scaling_max_freq`/`scaling_min_freq`, губернаторы, `cpu_boost`/`msm_performance`).
+
 ## Риски и нюансы
 
 - **`MODULE_SIG_FORCE` отключён намеренно** (`CONFIG_MODULE_SIG_FORCE=n`, при этом
@@ -475,9 +485,6 @@ patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс
 patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch     # совместимость SukiSU-Nova с 4.14 (static_call.h, kvcalloc, access_ok), этап 2
 patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (перебазирован под OOS 12.1), этап 3
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
-patches/4.14/0010-oos12.1-cpu-osm-lut-dump.patch         # read-only дамп OSM LUT (/proc/cpu_osm_lut), этапы 2/3 (диагностика таблицы частот CPU)
-patches/4.14/0011-oos12.1-cpu-osm-lut-override.patch     # override OSM LUT через cmdline osm_override=cluster:slot:freq_khz:volt_mv (этапы 2/3, по умолчанию выключен)
-patches/4.14/0012-oos12.1-cpu-osm-live-override.patch    # live override: /sys/module/clk_cpu_osm/parameters/osm_override_live (0644) + лог readback в /proc/cpu_osm_lut
 dist/                                     # артефакты (в .gitignore)
 ```
 
