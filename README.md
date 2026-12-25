@@ -477,6 +477,7 @@ patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (пер�
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
 patches/4.14/0010-oos12.1-cpu-osm-lut-dump.patch         # read-only дамп OSM LUT (/proc/cpu_osm_lut), этапы 2/3 (диагностика таблицы частот CPU)
 patches/4.14/0011-oos12.1-cpu-osm-lut-override.patch     # override OSM LUT через cmdline osm_override=cluster:slot:freq_khz:volt_mv (этапы 2/3, по умолчанию выключен)
+patches/4.14/0012-oos12.1-cpu-osm-live-override.patch    # live override: /sys/module/clk_cpu_osm/parameters/osm_override_live (0644) + лог readback в /proc/cpu_osm_lut
 dist/                                     # артефакты (в .gitignore)
 ```
 
