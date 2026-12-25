@@ -265,6 +265,24 @@ apply_build_fixes() {
       warn "H.41 oppo DT property compatibility patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # _ion_heap_freelist_drain() contains an OPLUS_FEATURE_MEMLEAK_DETECT block
+  # that dereferences "buffer" before it is assigned (copy-paste from
+  # ion_buffer_destroy()). With -DOPLUS_FEATURE_MEMLEAK_DETECT (set by
+  # OplusKernelEnvConfig.mk) clang compiles the uninitialized pointer use into
+  # garbage: ion_heap_shrink_scan()+0x90 does ldxr x8,[x8] with x8=0 whenever
+  # kswapd shrinks the ion system heap and its deferred free list is non-empty
+  # -> NULL pointer Oops in kswapd0 -> panic_flush -> reboot right after unlock.
+  # The block is valid only in ion_buffer_destroy() (ion.c), so drop it here.
+  log "Applying ion freelist drain uninitialized buffer fix (kswapd NULL deref)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "ion freelist drain fix failed on $KERNEL_SHA"
+      fi
+      warn "ion freelist drain fix did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fix is applied to the real vendor path instead.

@@ -396,6 +396,23 @@ Play Integrity; стабильность, глубокий сон, произв�
   `CONFIG_DSI_PARSER=n`) и в `dsi_parser.c` (`dsi_parser_search_property`), а в
   `touch.c` имена панелей из cmdline (`dsi_oplus…` / `dsi_oppo…`) сравниваются
   без префикса вендора.
+- **Зависание/перезагрузка сразу после разблокировки — NULL-deref в kswapd0
+  (`0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch`)**: в
+  `drivers/staging/android/ion/ion_heap.c` функция `_ion_heap_freelist_drain()`
+  содержала скопированный из `ion_buffer_destroy()` блок
+  `#if defined(OPLUS_FEATURE_MEMLEAK_DETECT) && defined(CONFIG_DUMP_TASKS_MEM)`
+  (`if (buffer->tsk) { atomic64_sub(...); put_task_struct(...); ... }`) **до**
+  присваивания `buffer = list_first_entry(...)`, т.е. обращалась к
+  неинициализированному указателю. `OPLUS_FEATURE_MEMLEAK_DETECT` приходит из
+  `OplusKernelEnvConfig.mk` (`-D`), поэтому clang 13 компилировал это UB в
+  мусорный код: `ion_heap_shrink_scan+0x90` — это `ldxr x8, [x8]` при `x8 = 0`
+  (см. `oos_flush.txt` run17: `Unable to handle kernel NULL pointer dereference`,
+  `Oops: 96000006 [#1]`, `pc : ion_heap_shrink_scan+0x90/0xc4`, трейс
+  `kswapd → shrink_node → shrink_slab → ion_heap_shrink_scan`, затем
+  `panic_flush_device_cache` и перезагрузка). Срабатывает при первом же
+  сжатии памяти после разблокировки, когда у system-heap с
+  `ION_HEAP_FLAG_DEFER_FREE` непуст `free_list`. Патч удаляет этот блок (в
+  `ion_buffer_destroy()` он корректен и остаётся) — поведение как в mainline.
 - **Продовый конфиг**: `scripts/build.sh` повторяет `vendor/debugfs.config`
   (`DEBUG_FS=n`, `PAGE_OWNER=n`) и сверяет итоговый `.config` с конфигом стокового
   `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`).
@@ -436,6 +453,7 @@ patches/4.14/0002-oos12.1-ksu-manual-hooks.patch           # хуки KSU для
 patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместимость со стоковыми .ko H.41 (все этапы)
 patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойств DT oppo,* → oplus,* (все этапы)
 patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops + kmsg/DT дамп в /data/local/tmp
+patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс NULL-deref в ion_heap_shrink_scan (kswapd0), все этапы
 dist/                                     # артефакты (в .gitignore)
 ```
 
