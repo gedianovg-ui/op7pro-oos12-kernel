@@ -147,6 +147,17 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    `DEBUG_SPINLOCK`, `DEBUG_MUTEXES`), переключает действие на spinlock-bug с
    watchdog bite на panic (чтобы panic notifier поймал отчёт) и пропускает
    проверку parity конфига. Суффикс артефакта — `-lockdep`.
+8. Heartbeat-строки в `printk` (только при `diag_dump=true`): `oos_diag: hb_t
+   <jiffies>` печатается из timer softirq каждые 2 с, `oos_diag: hb_w <jiffies>`
+   — из workqueue снимка каждую секунду. По хвосту `oos_kmsg_*.txt` видно, что
+   именно встало при зависании: если оборвались оба — стоят все CPU/прерывания
+   (hard hang); если `hb_t` идёт, а `hb_w` нет — живы таймеры, но встала
+   очередь работ (например, запись на диск); если идут оба, а система мертва —
+   зависание в userspace (system_server/zygote).
+9. При `diag_dump=true` дополнительно включаются `CONFIG_SOFTLOCKUP_DETECTOR`
+   (стек CPU, крутящегося в ядре >20 с с включёнными прерываниями) и
+   `CONFIG_WQ_WATCHDOG` (стек зависшего воркера workqueue через 30 с). Parity
+   конфига для diag-сборок пропускается.
 
 Порядок действий:
 
@@ -154,10 +165,12 @@ python3 scripts/repack_boot.py --stock boot_stock.img --image Image --out boot_n
    `...-stage1-stock-diag-4.14.180-perf-run<N>` (в имени zip есть `-diag`).
 2. Перепаковать `boot.img` с `Image` из артефакта
    (`scripts/repack_boot.py`, cmdline можно не менять) и прошить.
-3. Дать устройству зависнуть (разблокировка → зависание), подождать ~90 с
-   (через ~15–30 с после зависания `khungtaskd` напечатает стеки, писатель
-   сбросит их на диск). Можно дождаться автоперезагрузки по watchdog или
-   перезагрузиться вручную.
+3. Дать устройству зависнуть (разблокировка → зависание) и **ничего не нажимать
+   ~90–120 с**: если зависание в userspace, через 60 с сработает Watchdog
+   system_server и сам сбросит `sysrq`-дампы в лог; если в ядре — сработают
+   softlockup/WQ-watchdog/hung_task; если всё встало — устройство
+   перезагрузится по аппаратному watchdog. После этого можно перезагрузиться
+   вручную.
 4. Перезагрузиться в bootloader, прошить стоковый `boot_stock.img` (или
    `boot_magisk.img` — стоковое ядро + Magisk, тогда `/sys/fs/pstore` и
    `dmesg` доступны через `su -c`), загрузиться, разблокировать, затем:

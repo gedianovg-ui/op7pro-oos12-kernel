@@ -39,9 +39,10 @@ TOOLCHAIN="${TOOLCHAIN:-proton}"
 # parity with the stock config; "defconfig" keeps the raw defconfig (experiments).
 CONFIG_MODE="${CONFIG_MODE:-production}"
 # DIAG_DUMP=1 adds the DIAG-ONLY ramoops dump driver (patch 0005): snapshots
-# the ramoops region at boot, arms hung_task_panic/oops=panic/panic=10 and
-# copies the snapshot to /data/local/tmp/ramoops_prev.bin once /data is up.
-# Never enable this for a normal/production kernel.
+# the ramoops region at boot, lowers hung_task_timeout to 15 s, writes a kmsg
+# snapshot every second to /data/local/tmp (plus a timer/workqueue heartbeat
+# pair) and enables SOFTLOCKUP_DETECTOR + WQ_WATCHDOG to catch kernel stalls.
+# Config parity is skipped. Never enable this for a normal/production kernel.
 DIAG_DUMP="${DIAG_DUMP:-0}"
 case "$DIAG_DUMP" in
   1|true|TRUE|yes|YES) DIAG_DUMP=1 ;;
@@ -399,6 +400,12 @@ apply_stage_config() {
         -d DEBUG_SPINLOCK_BITE_ON_BUG -e DEBUG_SPINLOCK_PANIC_ON_BUG )
   fi
 
+  if [ "$DIAG_DUMP" = "1" ]; then
+    warn "DIAG_DUMP=1: enabling SOFTLOCKUP_DETECTOR + WQ_WATCHDOG — DIAG ONLY"
+    ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
+        -e SOFTLOCKUP_DETECTOR -e WQ_WATCHDOG )
+  fi
+
   # Stock OOS 12.1 modules in /vendor/lib/modules are signed with OnePlus's
   # private key, while CONFIG_MODULE_SIG_ALL signs our own modules with a fresh
   # key generated at build time. With MODULE_SIG_FORCE=y (stock defconfig) the
@@ -408,10 +415,10 @@ apply_stage_config() {
   ( cd "$KERNEL_SRC" && scripts/config --file out/.config -d MODULE_SIG_FORCE )
 
   ( cd "$KERNEL_SRC" && make "$@" olddefconfig )
-  if [ "$CONFIG_MODE" = "production" ] && [ "$DIAG_LOCKDEP" != "1" ]; then
+  if [ "$CONFIG_MODE" = "production" ] && [ "$DIAG_DUMP" != "1" ] && [ "$DIAG_LOCKDEP" != "1" ]; then
     verify_config_parity
   else
-    warn "Config parity check skipped (CONFIG_MODE=$CONFIG_MODE, DIAG_LOCKDEP=$DIAG_LOCKDEP)"
+    warn "Config parity check skipped (CONFIG_MODE=$CONFIG_MODE, DIAG_DUMP=$DIAG_DUMP, DIAG_LOCKDEP=$DIAG_LOCKDEP)"
   fi
 }
 
