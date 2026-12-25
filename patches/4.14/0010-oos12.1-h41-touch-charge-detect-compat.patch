@@ -1,0 +1,12 @@
+--- a/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c
++++ b/vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c
+@@ -6576,7 +6576,8 @@
+     ts->glove_mode_support      = of_property_read_bool(np, "glove_mode_support");
+     ts->esd_handle_support      = of_property_read_bool(np, "esd_handle_support");
+     ts->spurious_fp_support     = of_property_read_bool(np, "spurious_fingerprint_support");
+-    ts->charger_pump_support    = of_property_read_bool(np, "charger_pump_support");
++    ts->charger_pump_support    = of_property_read_bool(np, "charger_pump_support") ||
++                                  of_property_read_bool(np, "charge_detect_support");
+     ts->wireless_charger_support = of_property_read_bool(np, "wireless_charger_support");
+     ts->headset_pump_support    = of_property_read_bool(np, "headset_pump_support");
+     ts->black_gesture_support   = of_property_read_bool(np, "black_gesture_support");

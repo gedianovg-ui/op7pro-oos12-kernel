@@ -57,6 +57,10 @@ on:
         description: "DIAG-ONLY (needs diag_dump): enable lockdep (PROVE_LOCKING) + spinlock-bug panic, skip config parity"
         type: boolean
         default: false
+      ksu_version:
+        description: "Pinned KSU_VERSION for stages 2/3 (30201 = SukiSU main commit count 4202; blank = resolve from GitHub API)"
+        type: string
+        default: "30201"
 
 permissions:
   contents: read
@@ -87,6 +91,7 @@ jobs:
       GCC_PREBUILT_SHA: 5e030eafe024784a73cdf47e6936ac0dbfc763dc
       AK3_SHA: 7d3e8ee728a28c6b0b9ce21cb665613df3958f9a
       SUKISU_SHA: 4bec532dd447e2852aa8932afa768255350c103a
+      KSU_VERSION_PIN: ${{ inputs.ksu_version }}
     steps:
       - name: Checkout build scripts
         uses: actions/checkout@v4
@@ -133,6 +138,7 @@ jobs:
         env:
           WORK_DIR: ${{ runner.temp }}/kernel-work
           CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+          CCACHE_MAXSIZE: 4G
         run: bash scripts/build.sh
 
       - name: Read artifact metadata

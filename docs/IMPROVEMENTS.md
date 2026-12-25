@@ -19,6 +19,8 @@
 
 > Часть runtime-значений не снята: на момент сборки отчёта телефон был отключён. Команды для
 > проверки — в разделе 7.
+>
+> Отметка **✅ run27** — пункт уже реализован в коммите перед сборкой run27.
 
 ---
 
@@ -219,23 +221,23 @@
   - **Не применимы** (не собрано/слишком новые): nf_tables (выкл), cls_route/cls_tcindex (выкл),
     hfsc/qfq (выкл), Dirty Pipe (5.8+), OverlayFS CVE-2023-0386 (5.11+), fs_context/watch_queue
     (5.1/5.8+), io_uring (нет), CVE-2022-2585 (5.7+), CVE-2023-2163 (5.4+).
-- **C3. Убрать `pr_info` на каждый exec в SUSFS-ветке SukiSU** `[B]` риск низкий, подтверждено.
+- **C3. Убрать `pr_info` на каждый exec в SUSFS-ветке SukiSU** `[B]` риск низкий, подтверждено. **✅ run27** (патч 0011: `pr_debug_ratelimited`).
   `feature/sucompat.c`, `ksu_handle_execveat_init()`: `pr_info("susfs: mark no sucompat checks for pid ...")`
   без гейта — в `dmesg` десятки строк на загрузку (`tombstoned`, `vdc`, `apexd`, ...). Заменить на
   `pr_debug_ratelimited`/убрать (патч в `apply_sukisu` после `fetch_sukisu()`).
-- **C4. SUSFS log: выключить** `[R]/[B]` риск низкий, подтверждено. `CONFIG_KSU_SUSFS_ENABLE_LOG=y`
+- **C4. SUSFS log: выключить** `[R]/[B]` риск низкий, подтверждено. **✅ run27** (`KSU_SUSFS_ENABLE_LOG=n`). `CONFIG_KSU_SUSFS_ENABLE_LOG=y`
   по умолчанию; runtime `ksu_susfs enable_log 0`, либо `-d KSU_SUSFS_ENABLE_LOG` в сборке (ноль кода,
   нет `susfs:` строк в логе).
-- **C5. Настоящий `path_umount()` в SUSFS-режиме** `[B]` риск низкий-средний, подтверждено.
+- **C5. Настоящий `path_umount()` в SUSFS-режиме** `[B]` риск низкий-средний, подтверждено. **✅ run27** (хунк добавлен в 0009).
   В этапе 2 патч 0002 добавляет нормальный `path_umount()` (`can_umount()`+`do_umount()`) в
   `fs/namespace.c`; в этапе 3 (0009) его нет — используется weak-шим из `kernel_compat.c`
   (`d_path()`+`set_fs`+`sys_umount`). Перенести хунк в общий патч (или в 0009), чтобы weak
   перекрылся настоящим. Тест: module mount/unmount у приложения с App Profile.
-- **C6. Allowlist для осознанных дельт конфига** `[B]` риск низкий, подтверждено.
+- **C6. Allowlist для осознанных дельт конфига** `[B]` риск низкий, подтверждено. **✅ run27** (`PRODUCTION_CONFIG_DELTAS`).
   `verify_config_parity()` в `scripts/build.sh` пропускает только `MODULE_SIG_FORCE|KSU|KPM|SUSFS`;
   любая новая `=y` опция валит сборку. Сделать data-driven список `PRODUCTION_CONFIG_DELTAS`
   (env/массив) для `apply_production_config` + parity + `build-info.txt`.
-- **C7. `CONFIG_DEBUG_INFO` выключить/`DEBUG_INFO_REDUCED`** `[B]` риск низкий, подтверждено.
+- **C7. `CONFIG_DEBUG_INFO` выключить/`DEBUG_INFO_REDUCED`** `[B]` риск низкий, подтверждено. **✅ run27** (`DEBUG_INFO=n`).
   На runtime не влияет; режет время сборки/размер `vmlinux` (BTF/pahole в 4.14 нет). Оставить
   отдельную debug-сборку для `addr2line`. `FRAME_POINTER` не трогать.
 - **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. Сначала
@@ -255,14 +257,14 @@
 - **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. Makefile 4.14
   эти переменные не обрабатывает (реально используются GNU as/ld 2.27 из GCC 4.9 prebuilt).
   Убрать/задокументировать, чтобы не путать при планировании LTO.
-- **C11. BBR + FQ** `[B]` риск низкий-средний, подтверждено. Сейчас только `cubic`, `FQ` выкл.
+- **C11. BBR + FQ** `[B]` риск низкий-средний, подтверждено. **✅ run27** (собраны, дефолт cubic; включение runtime). Сейчас только `cubic`, `FQ` выкл.
   Включить `CONFIG_TCP_CONG_ADVANCED=y`, `CONFIG_TCP_CONG_BBR=y`, `CONFIG_NET_SCH_FQ=y`, оставить
   `DEFAULT_TCP_CONG="cubic"`; включать runtime: `sysctl -w net.ipv4.tcp_congestion_control=bbr`,
   `net.core.default_qdisc=fq`. 4.14 — BBRv1.
 - **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. List corruption
   → `BUG()` (перезагрузка через watchdog) вместо WARN+продолжение. `DEBUG_LIST=y` уже есть.
 - **C13. `CONFIG_SOFTLOCKUP_DETECTOR=y` + `CONFIG_WQ_WATCHDOG=y` в прод** `[B]` риск низкий,
-  подтверждено. Сейчас только в diag-сборках; в прод дадут стектрейсы залипаний без diag-пересборки.
+  подтверждено. **✅ run27**. Сейчас только в diag-сборках; в прод дадут стектрейсы залипаний без diag-пересборки.
 - **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. Минимальные накладные,
   ловит переполнение стека при `schedule()`.
 - **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. as 2.27 поддерживает,
@@ -278,7 +280,7 @@
 - **C19. Security runtime sysctls** `[R]` риск низкий, подтверждено: `kernel.unprivileged_bpf_disabled=1`,
   `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1` (после проверки C8), опционально
   `net.core.bpf_jit_harden=2` (осторожно с eBPF-нетворкингом).
-- **C20. CI/воспроизводимость** `[B]` риск низкий, подтверждено: закрепить `KSU_VERSION` (30201)
+- **C20. CI/воспроизводимость** `[B]` риск низкий, подтверждено. **✅ run27** (input `ksu_version=30201`, `CCACHE_MAXSIZE=4G`): закрепить `KSU_VERSION` (30201)
   input'ом вместо запроса к API `main` (версия может «уехать» между сборками); `CCACHE_MAXSIZE` 2G→4–5G;
   ключ кэша с учётом патчей/конфига; писать версии clang/ld в `build-info.txt`.
 - **C21. Измерения** `[R]` — `perf_event_paranoid=3` из-за `SECURITY_PERF_EVENTS_RESTRICT`; для
@@ -296,25 +298,27 @@
 
 ### 4.1 Тач (найдены реальные баги совместимости с H.41 DT)
 
-- **D1. Переключение частоты сканирования тача 60/90 Гц отключено из-за переименования свойства** `[B]`
-  риск низкий, подтверждено. Драйвер читает только `lcd_tp_refresh_support`
-  (`vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c:6615`), создаёт
-  `tp_refresh_wq` только при нём (`:7483`), `lcd_tp_refresh_switch()` гейтится им (`:8213`), вызов из
-  `dsi_display.c:6972`. В H.41 DTBO свойства `lcd_tp_refresh_support` **нет**; в entry 10 есть
-  `lcd_refresh_rate_switch=1`, в entry 0 — ни того, ни другого. В стоковом логе 12 строк
-  `sec_refresh_switch` (включая 60↔90), у нас их нет. Фикс: принимать
-  `lcd_refresh_rate_switch` как алиас и/или для S6SY761 включать по умолчанию.
-- **D2. `charge_detect_support` не включает charge-mode узел** `[B]` риск низкий, подтверждено.
+- **D1. Переключение частоты сканирования тача 60/90 Гц — НЕ баг на этом устройстве** —
+  проверено по `dmesg` run25: `sec-s6sy761: sec_refresh_switch: refresh_switch: 60/90 HZ success!`
+  работает через прямой вызов `sec_refresh_switch()` из `dsi_display.c` (блок
+  `OPLUS_BUG_STABILITY`), независимо от `lcd_tp_refresh_support`. Свойство
+  `lcd_refresh_rate_switch` из H.41 DTBO не читается, но и не нужно; алиас
+  сознательно НЕ добавляем: тогда заработал бы второй, workqueue-путь
+  (`lcd_tp_refresh_switch`), и каждая смена частоты давала бы двойную команду
+  в тач-контроллер (в стоковом H.41 логе — одиночные вызовы). Вывод субагента
+  был основан на неполном сравнении логов.
+- **D2. `charge_detect_support` не включает charge-mode узел** `[B]` риск низкий, подтверждено. **✅ run27** (патч 0010).
   `touchpanel_common_driver.c:6579` читает только `charger_pump_support`; в H.41 DTBO entry 10
   используется `charge_detect_support=1` (entry 0 — старое имя). `/proc/touchpanel/charge_detect`
   создаётся только при старом флаге (`:4668`); в стоковом логе health HAL пишет узел
   (`sec_enable_charge_mode`). Фикс: `charger_pump_support || charge_detect_support`.
-- **D3. `touch_hold_support` (H.41 entry 10) не парсится** `[B]` риск низкий, идея.
-  В H.33-исходнике строки нет, touchhold всегда через `SEC_CMD_TOUCHHOLD_SWITCH`. Стоит проверить на
-  устройстве `/proc/touchpanel/fp_enable` при FOD-разблокировке и, если H.41 HAL пишет другой узел,
-  добавить алиас. Драйвер S6SY761 встроен в ядро (`CONFIG_TOUCHPANEL_OPLUS=y`,
-  `CONFIG_TOUCHPANEL_SAMSUNG_S6SY761=y`), не модуль — отсутствие `sec_enable_fingerprint_mode` в наших
-  логах объясняется тем, что HAL не доходит до записи (или пишет другой узел), а не отсутствием драйвера.
+- **D3. `touch_hold_support` (H.41 entry 10) не парсится** `[B]` риск низкий, проверить.
+  В H.33-исходнике строки нет, touchhold всегда идёт через `SEC_CMD_TOUCHHOLD_SWITCH`.
+  На живом оверлее (`Samsung_18821@48`, свойство отсутствует) в `dmesg` run25 есть
+  `sec_enable_fingerprint_mode: touchhold_enable: 0` на инициализации; отдельно
+  проверить FOD-разблокировку (`touchhold_enable: 1` при касании) — по логам run25
+  FOD в том запуске не использовался. Драйвер S6SY761 встроен в ядро
+  (`CONFIG_TOUCHPANEL_OPLUS=y`, `CONFIG_TOUCHPANEL_SAMSUNG_S6SY761=y`), не модуль.
 - **D4. Edge limit / double tap / game mode / pen / grip** — по DT и коду гэпов нет (pen не нужен,
   `CONFIG_TOUCHPANEL_NT_PEN_SUPPORT` off; grip в DT не включён). Только D1–D3.
 
@@ -400,8 +404,8 @@
 7. B5 — `comp_algorithm` zram; B1 — `IonTotalCache`.
 8. D3 — есть ли `/proc/touchpanel/{fp_enable,charge_detect}`.
 
-**Первая пересборка (run27) — безопасные и полезные:**
-- D1 + D2 (тач: refresh switch и charge-detect алиасы) — реальные баги совместимости с H.41 DT;
+**Первая пересборка (run27) — безопасные и полезные:** ✅ реализовано (D1 снят как не-баг — см. выше; D2 включён)
+- ~~D1 + D2~~ → только D2 (тач: charge-detect алиас);
 - C3 (убрать `pr_info`-спам SUSFS), C4 (`KSU_SUSFS_ENABLE_LOG` off или runtime), C5 (настоящий `path_umount`);
 - C7 (`DEBUG_INFO` off), C13 (`SOFTLOCKUP_DETECTOR`+`WQ_WATCHDOG`), C6 (allowlist дельт);
 - C11 (BBR+FQ), C8 (`DMESG_RESTRICT` — после проверки logcat), C14, C20 (пин KSU_VERSION).

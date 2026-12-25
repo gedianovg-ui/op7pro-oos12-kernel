@@ -294,7 +294,10 @@ bash scripts/verify-device.sh dist/config-stock.config
    его автором на этом же коммите `4bec532`): убирает неиспользуемый
    `#include <linux/static_call.h>`, заменяет `kvcalloc()` на `kvzalloc()` для
    ядер < 4.18 и использует 3-аргументный `access_ok(VERIFY_WRITE, ...)` для
-   ядер < 5.0 (KPM-файлы компилируются в unity-сборке и на 4.14).
+   ядер < 5.0 (KPM-файлы компилируются в unity-сборке и на 4.14). Затем
+   `patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch`: `pr_info()` на каждый
+   exec в SUSFS-ветке `sucompat.c` заменён на `pr_debug_ratelimited()` (без
+   dynamic debug — no-op), чтобы не засорять dmesg десятками строк на загрузку.
 3. Линкует `drivers/kernelsu -> ../KernelSU/kernel`, добавляет
    `obj-$(CONFIG_KSU) += kernelsu/` в `drivers/Makefile` и
    `source "drivers/kernelsu/Kconfig"` в `drivers/Kconfig`.
@@ -312,8 +315,10 @@ bash scripts/verify-device.sh dist/config-stock.config
 5. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_DEBUG=n`,
    `CONFIG_KPM=n`, `CONFIG_KSU_SUSFS=n` (в `builtin` Kconfig `KSU_SUSFS` по
    умолчанию `y` — для этапа 2 её обязательно нужно выключать).
-6. Вычисляет `KSU_VERSION = 30000 + commits(main) - 4001` через GitHub API и
-   передаёт его в make явно (чтобы rate-limit внутри Makefile SukiSU не уронил
+6. Берёт `KSU_VERSION` из параметра workflow `ksu_version` (по умолчанию
+   `30201`, закреплено; при пустом значении вычисляет
+   `30000 + commits(main) - 4001` через GitHub API) и передаёт его в make явно
+   (чтобы rate-limit внутри Makefile SukiSU не уронил
    версию в fallback `13000` и она совпала с Manager).
 7. Собирает и пакует zip (`stage2-sukisu`).
 
@@ -338,8 +343,8 @@ bash scripts/verify-device.sh dist/config-stock.config
 Что делает workflow при `stage=susfs` (то же, что `stage=sukisu`, плюс SUSFS):
 
 1. Скачивает SukiSU-Nova @ `4bec532` (`builtin`), применяет `0007` (совместимость
-   с 4.14, включая шим `strncpy_from_user_nofault` для SUSFS-ветки `sulog/event.c`),
-   линкует `drivers/kernelsu`.
+   с 4.14, включая шим `strncpy_from_user_nofault` для SUSFS-ветки `sulog/event.c`)
+   и `0011` (тихий лог SUSFS-exec), линкует `drivers/kernelsu`.
 2. Применяет `patches/4.14/0008-oos12.1-susfs-v2.4.0.patch` — SUSFS v2.4.0 из
    `JackA1ltman/NonGKI_Kernel_Build_2nd` (`Patches/Patch/susfs_patch_to_4.14.patch`),
    перебазированный под дерево OOS 12.1 (исправлены 3 места: include-блок в
@@ -363,14 +368,16 @@ bash scripts/verify-device.sh dist/config-stock.config
    - `drivers/input/input.c` — `ksu_handle_input_handle_event`;
    - `kernel/reboot.c` — `ksu_handle_sys_reboot` (команды SUSFS + KSU fd);
    - `kernel/sys.c` — `ksu_handle_setresuid` в `setresuid` (umount + выдача fd
-     менеджеру в SUSFS-режиме).
+     менеджеру в SUSFS-режиме);
+   - `fs/namespace.c` — настоящий `path_umount()` (`can_umount()` + `do_umount()`),
+     перекрывающий weak-шим из `kernel_compat.c` (`d_path` + `set_fs` + `sys_umount`).
    `ksu_handle_devpts` в SUSFS-ветке SukiSU отсутствует, поэтому хук в
-   `fs/devpts/inode.c` не ставится; `path_umount` берётся из weak-реализации
-   `kernel_compat.c`.
+   `fs/devpts/inode.c` не ставится.
 4. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_SUSFS=y`,
-   `KSU_SUSFS_SUS_PATH/SUS_MOUNT/SUS_KSTAT/SPOOF_UNAME/ENABLE_LOG/`
+   `KSU_SUSFS_SUS_PATH/SUS_MOUNT/SUS_KSTAT/SPOOF_UNAME/`
    `HIDE_KSU_SUSFS_SYMBOLS/SPOOF_CMDLINE_OR_BOOTCONFIG/OPEN_REDIRECT/SUS_MAP/`
-   `PRIORITY_UID_FILTER=y`, `KPM=n`, `KSU_DEBUG=n`.
+   `PRIORITY_UID_FILTER=y`, `KSU_SUSFS_ENABLE_LOG=n` (лог SUSFS выключен),
+   `KPM=n`, `KSU_DEBUG=n`.
 
 Userspace: модуль `susfs4ksu-module` v1.5.2+ (поддерживает SUSFS v2.x) или
 встроенные SUSFS-инструменты SukiSU Nova Manager; бинарь `ksu_susfs` arm64.
@@ -446,7 +453,12 @@ readback возвращает старые значения и на старте
   `ion_buffer_destroy()` он корректен и остаётся) — поведение как в mainline.
 - **Продовый конфиг**: `scripts/build.sh` повторяет `vendor/debugfs.config`
   (`DEBUG_FS=n`, `PAGE_OWNER=n`) и сверяет итоговый `.config` с конфигом стокового
-  `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`).
+  `boot.img` (`configs/oos12.1-stock-4.14.180-perf.config`). Осознанные отличия
+  перечислены в `PRODUCTION_CONFIG_DELTAS` (проверка parity их игнорирует):
+  `MODULE_SIG_FORCE=n`, `KSU*`/`SUSFS*`, `DEBUG_INFO=n` (быстрее сборка),
+  `SOFTLOCKUP_DETECTOR=y` + `WQ_WATCHDOG=y` (стектрейсы залипаний в продовом dmesg),
+  `TCP_CONG_ADVANCED=y` + `TCP_CONG_BBR=y` + `NET_SCH_FQ=y` (BBR/FQ доступны,
+  по умолчанию остаётся cubic).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -488,6 +500,8 @@ patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс
 patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch     # совместимость SukiSU-Nova с 4.14 (static_call.h, kvcalloc, access_ok), этап 2
 patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (перебазирован под OOS 12.1), этап 3
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
+patches/4.14/0010-oos12.1-h41-touch-charge-detect-compat.patch # алиас charge_detect_support → charger_pump_support (vendor-тач, все этапы)
+patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch       # SUSFS-ветка sucompat.c: pr_info на каждый exec → pr_debug_ratelimited, этапы 2/3
 dist/                                     # артефакты (в .gitignore)
 ```
 

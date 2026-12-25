@@ -16,6 +16,8 @@
 #   TOOLCHAIN_CACHE_DIR    cached toolchains                 (default: ~/.cache/op7pro-toolchains)
 #   BUILD_ID               suffix for artifact names         (default: UTC timestamp)
 #   JOBS                   make -j value                     (default: nproc)
+#   KSU_VERSION_PIN        fixed KSU_VERSION for stages 2/3  (default: empty -> resolve
+#                          from GitHub API; workflow pins 30201)
 #
 set -euo pipefail
 
@@ -35,6 +37,10 @@ LOCALVERSION_OVERRIDE="${LOCALVERSION_OVERRIDE-+}"
 # Toolchain: "proton" (Clang 13, default) or "aosp-clang10" (AOSP prebuilt
 # Clang r377782c = 10.0.x, the same major version the stock H.41 kernel used).
 TOOLCHAIN="${TOOLCHAIN:-proton}"
+# Fixed KSU_VERSION (SukiSU-Nova manager must be built from the same main
+# revision). The workflow pins 30201 (main commit count 4202); when empty the
+# version is resolved from the GitHub API at build time.
+KSU_VERSION_PIN="${KSU_VERSION_PIN:-}"
 # Config: "production" applies the OnePlus production overrides and enforces
 # parity with the stock config; "defconfig" keeps the raw defconfig (experiments).
 CONFIG_MODE="${CONFIG_MODE:-production}"
@@ -185,6 +191,15 @@ apply_sukisu() {
     die "SukiSU-Nova 4.14 legacy API compatibility patch failed"
   fi
 
+  # SukiSU's SUSFS branch logs "susfs: mark no sucompat checks ..." with plain
+  # pr_info() on every init-spawned exec (tombstoned, vdc, apexd, ...), flooding
+  # dmesg during boot. Make it pr_debug_ratelimited (no-op without dynamic debug).
+  log "Applying SukiSU SUSFS exec log quieting patch (0011)"
+  if ! patch -p1 --fuzz=0 --forward --batch -d "$KERNEL_SRC/KernelSU" \
+      < "$ROOT_DIR/patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch"; then
+    die "SukiSU SUSFS exec log quieting patch failed"
+  fi
+
   log "Linking SukiSU into drivers/kernelsu"
   rm -rf "$KERNEL_SRC/drivers/kernelsu"
   ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
@@ -316,7 +331,7 @@ apply_build_fixes() {
   )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
-  # touchpanel fix is applied to the real vendor path instead.
+  # touchpanel fixes are applied to the real vendor path instead.
   log "Applying OOS 12.1 Clang 13 build fix (vendor touchpanel)"
   (
     cd "$TREE_DIR"
@@ -325,6 +340,20 @@ apply_build_fixes() {
         die "Vendor touchpanel build-fix patch failed"
       fi
       warn "Vendor touchpanel build-fix patch did not apply cleanly (continuing)"
+    fi
+  )
+  # H.41 DTBO variant "sec-s6sy761@48" (recovery_dtbo entries 10-14) uses
+  # "charge_detect_support" instead of "charger_pump_support" to enable the
+  # /proc/touchpanel/charge_detect node. Accept both names; the live guacamole
+  # overlay (Samsung_18821@48) uses the old name, so this is a no-op there.
+  log "Applying OOS 12.1 (H.41) touch charge_detect_support DT compat patch (0010)"
+  (
+    cd "$TREE_DIR"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0010-oos12.1-h41-touch-charge-detect-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "H.41 touch charge_detect_support compat patch failed"
+      fi
+      warn "H.41 touch charge_detect_support compat patch did not apply cleanly (continuing)"
     fi
   )
 }
@@ -372,7 +401,7 @@ apply_stage_patches() {
 # IPA_UT (defconfig=y, absent in stock) and TOUCHPANEL_NT_PEN_SUPPORT (new in
 # the H.40 source drop, absent in stock) are switched off for stock parity.
 apply_production_config() {
-  log "Applying OnePlus production config (vendor/debugfs.config: PAGE_OWNER=n, DEBUG_FS=n) + stock parity"
+  log "Applying OnePlus production config (vendor/debugfs.config: PAGE_OWNER=n, DEBUG_FS=n) + stock parity + intentional deltas"
   (
     cd "$KERNEL_SRC"
     scripts/config --file out/.config \
@@ -381,14 +410,44 @@ apply_production_config() {
       -d DEBUG_FS \
       -d MSM_IDLE_STATS \
       -d IPA_UT \
-      -d TOUCHPANEL_NT_PEN_SUPPORT
+      -d TOUCHPANEL_NT_PEN_SUPPORT \
+      -d DEBUG_INFO \
+      -e SOFTLOCKUP_DETECTOR -e WQ_WATCHDOG \
+      -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC \
+      -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
+      -e TCP_CONG_BBR -e NET_SCH_FQ
   )
 }
 
+# Intentional deltas from the stock reference config (matched as symbol-name
+# prefixes in verify_config_parity). Keep this list in sync with
+# apply_production_config() and apply_stage_config():
+#   MODULE_SIG_FORCE     off so OnePlus-signed stock vendor modules load
+#   KSU*/KPM*/SUSFS*     stages 2/3 (SukiSU, SUSFS, KPM off, SUSFS log off)
+#   DEBUG_INFO           off: no DWARF, faster CI builds; FRAME_POINTER stays
+#   SOFTLOCKUP_DETECTOR  soft lockup stack traces in production dmesg
+#   LOCKUP_DETECTOR / BOOTPARAM_SOFTLOCKUP_PANIC_VALUE  selected by SOFTLOCKUP
+#   WQ_WATCHDOG          workqueue stall traces in production dmesg
+#   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
+PRODUCTION_CONFIG_DELTAS=(
+  MODULE_SIG_FORCE
+  KSU
+  KPM
+  SUSFS
+  DEBUG_INFO
+  SOFTLOCKUP_DETECTOR
+  LOCKUP_DETECTOR
+  BOOTPARAM_SOFTLOCKUP_PANIC_VALUE
+  WQ_WATCHDOG
+  TCP_CONG_ADVANCED
+  TCP_CONG_BBR
+  NET_SCH_FQ
+)
+
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
-# against the stock reference. Intentional differences:
-#   - CONFIG_MODULE_SIG_FORCE: disabled, see apply_stage_config
-#   - CONFIG_KSU*/CONFIG_KPM*/CONFIG_SUSFS*: stages 2/3
+# against the stock reference, ignoring the intentional deltas listed in
+# PRODUCTION_CONFIG_DELTAS (MODULE_SIG_FORCE, KSU*/SUSFS*, DEBUG_INFO,
+# SOFTLOCKUP_DETECTOR, WQ_WATCHDOG, TCP_CONG_BBR/FQ).
 # The reference was captured from an OOS 12.1 build that still used the OPPO_*
 # Kconfig prefix; the H.40 source renamed those symbols to OPLUS_*, so OPPO_ is
 # mapped onto OPLUS_ before comparing.
@@ -397,20 +456,21 @@ verify_config_parity() {
     warn "Stock reference config not found: $STOCK_CONFIG_REF (skipping parity check)"
     return 0
   fi
-  local ours="$KERNEL_SRC/out/.config" tmp
+  local ours="$KERNEL_SRC/out/.config" tmp allow_re
   tmp="$(mktemp -d)"
+  allow_re="^CONFIG_($(IFS='|'; echo "${PRODUCTION_CONFIG_DELTAS[*]}"))[A-Za-z0-9_]*="
   grep -E '^CONFIG_[A-Za-z0-9_]+=' "$STOCK_CONFIG_REF" \
     | sed -e 's/^CONFIG_OPPO_/CONFIG_OPLUS_/' -e 's/[[:space:]]*$//' \
-    | grep -vE '^CONFIG_(MODULE_SIG_FORCE|KSU|KPM|SUSFS)[A-Za-z0-9_]*=' \
+    | grep -vE "$allow_re" \
     | sort -u > "$tmp/ref"
   grep -E '^CONFIG_[A-Za-z0-9_]+=' "$ours" \
     | sed -e 's/[[:space:]]*$//' \
-    | grep -vE '^CONFIG_(MODULE_SIG_FORCE|KSU|KPM|SUSFS)[A-Za-z0-9_]*=' \
+    | grep -vE "$allow_re" \
     | sort -u > "$tmp/ours"
   if diff -u --label stock-reference --label our-config "$tmp/ref" "$tmp/ours" > "$tmp/diff"; then
-    log "Config parity with stock OOS 12.1: OK ($(wc -l < "$tmp/ours" | tr -d ' ') enabled options; only MODULE_SIG_FORCE differs intentionally)"
+    log "Config parity with stock OOS 12.1: OK ($(wc -l < "$tmp/ours" | tr -d ' ') enabled options; intentional deltas: ${PRODUCTION_CONFIG_DELTAS[*]})"
   else
-    warn "Kernel config differs from stock OOS 12.1:"
+    warn "Kernel config differs from stock OOS 12.1 (outside the intentional delta list):"
     sed -n '1,160p' "$tmp/diff" >&2
     rm -rf "$tmp"
     die "Config is not in parity with stock OOS 12.1 (see diff above)"
@@ -438,12 +498,12 @@ apply_stage_config() {
       # Stage 3: SukiSU + SUSFS v2.4.0. Enable the SUSFS sub-features that
       # SukiSU's Kconfig defaults to y (spelled out explicitly so a Kconfig
       # default change cannot silently drop them).
-      log "Enabling SukiSU+SUSFS config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=y (+ all sub-features), KPM=n, KSU_DEBUG=n"
+      log "Enabling SukiSU+SUSFS config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=y (all sub-features except ENABLE_LOG), KPM=n, KSU_DEBUG=n"
       ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
           -e KSU -e KSU_FEATURE_ADBROOT -d KSU_DEBUG -d KPM \
           -e KSU_SUSFS \
           -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_MOUNT -e KSU_SUSFS_SUS_KSTAT \
-          -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_ENABLE_LOG \
+          -e KSU_SUSFS_SPOOF_UNAME -d KSU_SUSFS_ENABLE_LOG \
           -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
           -e KSU_SUSFS_OPEN_REDIRECT -e KSU_SUSFS_SUS_MAP \
           -e KSU_SUSFS_PRIORITY_UID_FILTER )
@@ -574,7 +634,11 @@ build_kernel() {
     make_args+=(LOCALVERSION="$LOCALVERSION_OVERRIDE")
   fi
   if [ "$STAGE" != "stock" ]; then
-    if resolve_ksu_version; then
+    if [ -n "$KSU_VERSION_PIN" ]; then
+      KSU_VERSION="$KSU_VERSION_PIN"
+      log "Using pinned KSU_VERSION=$KSU_VERSION (KSU_VERSION_PIN)"
+      make_args+=(KSU_VERSION="$KSU_VERSION")
+    elif resolve_ksu_version; then
       make_args+=(KSU_VERSION="$KSU_VERSION")
     else
       warn "Could not resolve SukiSU main commit count (GitHub API); KSU_VERSION falls back to the Makefile default and may not match the manager APK"
@@ -668,7 +732,8 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y" || echo "none (raw defconfig)")
+config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
 toolchain=${TOOLCHAIN}
