@@ -1,0 +1,447 @@
+# Что можно улучшить в ядре OnePlus 7 Pro (guacamole, OOS 12.1, Linux 4.14.180)
+
+Сводный список по итогам исследования четырёх независимых субагентов:
+
+1. **CPU / планировщик / питание / термалка / GPU**
+2. **Память / VM / хранилище / файловые системы / I/O**
+3. **Конфиг / сборка / безопасность / сеть / стабильность**
+4. **Устройство: тач, дисплей, FOD, аудио, зарядка, вендорские модули (H.40 → H.41)**
+
+Источники: исходники H.40 (`OnePlusOSS/android_kernel_oneplus_sm8150` @ `180d7876`), vendor-дерево
+(`9934395`), текущий продовый конфиг (`stage3`: сток + SukiSU Nova + SUSFS v2.4.0), эталонный конфиг
+стокового H.41, дамп `dmesg` стокового H.41, образ `Image` run26, DT/DTBO из `boot_stock.img`,
+`modules.tar` (32 `.ko` из `/vendor/lib/modules`).
+
+Обозначения:
+- **Тип**: `[R]` — применяется на лету (sysfs/proc/cmdline/скрипт), без пересборки; `[B]` — нужна пересборка ядра.
+- **Риск**: низкий / средний / высокий.
+- **Статус**: «подтверждено» — видно в коде/конфиге/логе; «проверить» — нужно значение с устройства; «идея» — спекулятивно.
+
+> Часть runtime-значений не снята: на момент сборки отчёта телефон был отключён. Команды для
+> проверки — в разделе 7.
+
+---
+
+## 0. Уже сделано (не предлагать повторно)
+
+| Что | Где |
+|---|---|
+| Совместимость с вендорскими модулями H.41 (CRC/подпись, 11 обёрток `oppo_*`) | патч 0003 |
+| Fallback DT-свойств `oplus,*` → `oppo,*` (90 Гц, тач, FOD/HBM) | патч 0004 |
+| Фикс NULL-deref в `ion_heap_shrink_scan` (зависание после разблокировки) | патч 0006 |
+| SukiSU Nova `builtin` 4bec532d (KSU 30201) + совместимость с 4.14 | патчи 0002/0007 |
+| SUSFS v2.4.0 (перебазированный 4.14-порт + SUSFS-хуки KSU) | патчи 0008/0009 |
+| Смена таблицы частот CPU через OSM LUT — **тупик**: регистры LUT защищены от записи со стороны AP (XPU/TZ), readback возвращает старые значения | проверено на устройстве, патчи 0010–0012 удалены |
+
+---
+
+## 1. CPU / планировщик / питание / термалка / GPU
+
+### 1.1 Runtime-тюнинг (без пересборки)
+
+- **A1. Губернатор cpufreq по умолчанию — `performance`** `[R]` риск низкий, подтверждено.
+  В конфиге `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y`, `schedutil` собран, но не дефолт. OOS обычно
+  сам переключает на `schedutil` при загрузке — **проверить** `scaling_governor` для cpu0/4/7. Если
+  где-то остался `performance` — это главный источник расхода; вариант `[B]`:
+  `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` (+ в allowlist parity).
+- **A2. Тюнинг schedutil** `[R]` риск низкий, подтверждено.
+  По умолчанию `hispeed_freq=0`, `pl=0`, `up/down_rate_limit_us=1000` (из `LATENCY_MULTIPLIER`).
+  Крутилки: `/sys/devices/system/cpu/cpufreq/policy{0,4,7}/schedutil/{up_rate_limit_us,down_rate_limit_us,hispeed_load,hispeed_freq,pl}`.
+  Кандидаты: `pl=1` (WALT predicted load), `hispeed_load=85–90`, `hispeed_freq` ~1.8–2.0 ГГц на big,
+  `down_rate_limit_us` 2000–5000 (батарея) / 1000 (отзывчивость). Тестировать A/B.
+- **A3. Input boost `cpu-boost` собран, но выключен** `[R]` риск низкий, подтверждено.
+  `CONFIG_CPU_BOOST=y`, но `input_boost_enabled=false`, `input_boost_freq` нули.
+  Включение: `echo "0:0 1:0 2:0 3:0 4:1400000 5:1400000 6:1400000 7:1800000" > /sys/module/cpu_boost/parameters/input_boost_freq`,
+  опционально `input_boost_ms=60–80`, `sched_boost_on_input=1`. Учитывать, что у OPlus есть свой
+  input boost в `sched_assist` (A4) — не дублировать чрезмерно.
+- **A4. OPlus `sched_assist`: input boost выключен по умолчанию, есть sysctl** `[R]` риск низкий, подтверждено.
+  `sysctl_input_boost_enabled = 0`; узлы `/proc/sys/kernel/{input_boost_enabled,slide_boost_enabled,boost_task_threshold,frame_rate,sched_assist_scene}`.
+  OOS обычно рулит `sched_assist_scene`/`input_boost_enabled` по касанию — **проверить**, не конфликтует ли.
+- **A5. WALT-тюнинг (sysctl)** `[R]` риск средний, подтверждено.
+  Дефолты: `sched_upmigrate=1078`, `sched_downmigrate=1205`, `sched_group_upmigrate=100`,
+  `sched_group_downmigrate=95`, `sched_min_task_util_for_boost=51`, `sched_min_task_util_for_colocation=35`,
+  `sched_conservative_pl=0`, `sched_walt_rotate_big_tasks=0`. Кандидаты: `sched_group_downmigrate` 85–95,
+  `sched_min_task_util_for_boost` 40–60, `sched_walt_rotate_big_tasks=1`, `sched_conservative_pl=1`.
+  `sched_boost` (-3..3) — для бенчей.
+- **A6. `core_ctl`: пороги нулевые** `[R]` риск низкий, подтверждено.
+  `busy_up_thres`/`busy_down_thres` по умолчанию нули → CPU всегда «занят» → нет изоляции ядер.
+  **Проверить** `/sys/devices/system/cpu/cpu{0,4,7}/core_ctl/*`; если нули — попробовать
+  `busy_up_thres="80 80 80"`, `busy_down_thres="60 60 60"`, `offline_delay_ms=100–200`.
+- **A7. SchedTune / EAS: root boost = 0** `[R]` риск низкий, подтверждено.
+  EAS и schedtune включены; `cat /dev/stune/top-app/boost`. Если OOS не ставит — попробовать 5–15
+  (осторожно с sched_assist).
+- **A8. GPU KGSL: уровни/idle_timer/devfreq** `[R]` риск низкий-средний, подтверждено.
+  `initial-pwrlevel=5` (215 МГц), `idle-timeout=80 мс`, `qcom,no-nap`. Крутилки
+  `/sys/class/kgsl/kgsl-3d0/{default_pwrlevel,min_pwrlevel,max_pwrlevel,idle_timer,force_no_nap,pmqos_active_latency}`,
+  `devfreq/governor` (`msm-adreno-tz` / `simple_ondemand`). Кандидаты: `default_pwrlevel=4` (309 МГц),
+  `idle_timer=150–200`, `pmqos_active_latency` 20–30. `adrenoboost` в этом KGSL **нет**.
+- **A9. Термалка: `skin-therm` 52 °C, `msm-therm` 62 °C, трипы записываемые** `[R]` риск средний, подтверждено.
+  `CONFIG_THERMAL_WRITABLE_TRIPS=y`, `step_wise`. В in-tree DTS: `skin-therm` 52/54 °C (CPU0→1036 МГц,
+  CPU4→1056, CPU7→1171, GPU max-1), `msm-therm` 62/64/66. **Проверить живые значения** (dtbo не
+  трогали). Поднять на 2–4 °C для игр (осторожно: LMH-DCVS аппаратно всё равно режет при перегреве, A10).
+- **A10. LMH-DCVS — аппаратный предел, не отключать** — справочно, подтверждено.
+  `CONFIG_QTI_THERMAL_LIMITS_DCVS=y`, лимиты 75/120 °C. При поднятии трипов помнить, что LMH всё равно
+  ограничит частоту/напряжение по температуре кристалла.
+- **A11. GPU thermal/power level и PM QoS** `[R]` риск низкий, подтверждено.
+  `thermal_pwrlevel`, `max_pwrlevel`, `max_clock_mhz`, `pmqos_active_latency`.
+- **A12. Devfreq DDR/L3 (`memlat`)** `[R]` риск низкий-средний, идея.
+  `CONFIG_DEVFREQ_GOV_MEMLAT=y`, `QCOM_BIMC_BWMON=y`. Крутилки `mem_latency/{ratio_ceil,stall_floor}`
+  (дефолт `ratio_ceil=10`). Проверить `/sys/class/devfreq/*/governor` (в in-tree DTS devbw —
+  `performance`, в живом dtbo может отличаться).
+- **A13. `msm_performance` clamps** `[R]` диагностика, подтверждено.
+  `cat /sys/module/msm_performance/parameters/{cpu_min_freq,cpu_max_freq}` — видно, что навязывает perfd
+  (объясняет, почему `scaling_min_freq` может «не держаться»).
+- **A14. `lpm_levels` / cpuidle** `[R]` — губернатор `qcom` (rating 30) штатный, меню ниже; параметры
+  `/sys/module/lpm_levels/parameters/*` (проверить имена). Ничего менять не нужно.
+- **A21. `sched_autogroup_enabled=0`** `[R]` риск низкий, идея. Может убрать лишние wakeup-preemption
+  аномалии; эффект мал.
+- **A20. `wakelock_profiler`** `[R]` риск низкий, подтверждено. `OPLUS_WAKELOCK_PROFILER=y` печатает
+  `wakelock_profile:` раз в ~60 с, пока держится wakelock (в стоковом логе есть). Можно отключить
+  через его sysfs-узел (проверить `/sys/kernel/wakelock_profiler/`), если не нужен.
+
+### 1.2 Пересборка
+
+- **A15. `CONFIG_DEBUG_LIST=n`** `[B]` риск низкий — убрать проверки списков из горячих путей
+  (scheduler/timers/workqueue); небольшой выигрыш, теряется list-hardening. Спорно — см. C12.
+- **A16. `CONFIG_HZ` менять нельзя** — справочно: `HZ=100`, вендорские `.ko` собраны под 100 Гц
+  (vermagic не кодирует HZ) — смена на 300/1000 молча утроит/удесятерит все таймауты в модулях.
+- **A17. LTO/CFI** — см. C9: с GNU ld 2.27 нереально; только экспериментальный `ld.lld` после
+  однострочного фикса genksyms. CFI/SCS несовместимы с готовыми вендорскими модулями.
+- **A18. `KCFLAGS="-mtune=cortex-a76"`** `[B]` риск низкий, идея — планировщик инструкций под
+  A76 (gold), без новых ISA-фич (безопасно для A55). `-mcpu=cortex-a76` — рискованно.
+- **A22. `CONFIG_CPU_FREQ_GOV_INTERACTIVE`** — включать не рекомендую (WALT+schedutil — штатная пара).
+- **A23. `OPLUS_DRG` / `GKI_CPUFREQ_BOUNCING`** — не включать (GKI-ориентировано, на 4.14 выключено).
+- **A24. `OPLUS_FEATURE_UIFIRST`** — не собрано (макрос не в `ALLOWED_MCROS`), дублирует sched_assist;
+  информационно.
+
+---
+
+## 2. Память / VM / хранилище / ФС / I/O
+
+### 2.1 Пересборка (код/константы/конфиг)
+
+- **B1. ION system heap: пулы до ~800 МиБ на старте и пол 200 МиБ** `[B]` риск средний, подтверждено.
+  `drivers/staging/android/ion/ion_system_heap.c`: `MIN_ION_POOL_PAGES=51200` (200 МиБ),
+  `MIN_ION_POOL_PAGES_BOOTUP=102400` (400 МиБ); `fill_pool_kworkthread()` наполняет cached до 400 МиБ и
+  uncached до суммарных 800 МиБ; `ion_system_heap_shrink()` не опускает ниже 200 МиБ.
+  **Проверить** `grep IonTotalCache /proc/meminfo`. Уменьшение констант (напр. 50 МиБ пол / 100 МиБ
+  фаза) — крупнейший рычаг по свободной памяти, но может поднять задержку запуска камеры и
+  выделений высоких порядков (A/B обязателен).
+- **B2. `CONFIG_ION_DEFER_FREE_NO_SCHED_IDLE=y`** `[B]` риск низкий-средний, подтверждено.
+  `ion_heap_init_deferred_free()` переводит поток deferred-free в `SCHED_IDLE` — освобождение буферов
+  может откладываться под нагрузкой. Включить опцию (в Kconfig help: «если не уверены — Y»).
+- **B3. Учёт memleak-debug на горячем пути** `[B]` риск низкий, подтверждено.
+  `CONFIG_DUMP_TASKS_MEM=y`, `CONFIG_KMALLOC_DEBUG=y`, `CONFIG_VMALLOC_DEBUG=y`: в `ion.c` каждый
+  alloc/destroy буфера делает `get_task_struct`/`atomic64_add`; в `slab_common.c` — ветка в
+  `kmalloc_slab()`. Отключение убирает накладные расходы (теряется диагностика утечек;
+  `lowmem_dbg` может зависеть от `SLUB_DEBUG`).
+- **B4. `CONFIG_PHYSICAL_ANTI_FRAGMENTATION=n` (A/B)** `[B]` риск средний, подтверждено.
+  OPlus 4-бакетный buddy (`multi_freearea.c`, `FREE_AREA_COUNTS=4`, `list_sort_add()`/`page_to_flc()`
+  в free/expand, 4-итерационные циклы в `__rmqueue_*`). Отключение вернёт апстримный аллокатор (меньше
+  CPU в alloc/free), но возможна фрагментация для order-9 (камера/ION) — тестировать `buddyinfo`.
+- **B5. zram: дефолтный компрессор `lzo`, init не может его сменить** `[B]/[R]` риск низкий, подтверждено.
+  `default_compressor = "lzo"` в `zram_drv.c`; в стоковом логе `init.oplus.nandswap.sh` получает `-EBUSY`
+  при попытке сменить `comp_algorithm`/`disksize` после инициализации zram. Варианты: поправить порядок
+  в init (userspace) или дефолт `"lz4"` в драйвере. Выигрыш — скорость swap-in/меньше CPU.
+- **B6. `CONFIG_ION_FORCE_DMA_SYNC` / `OPLUS_ION_BOOSTPOOL`** — оставить выключенными (не тратить память).
+
+### 2.2 Runtime-тюнинг (без пересборки)
+
+- **B7. `swappiness` split для zram** `[R]` риск низкий-средний, подтверждено.
+  `CONFIG_OPLUS_ZRAM_OPT=y`: `/proc/sys/vm/swappiness` (kswapd) и `/proc/sys/vm/direct_swappiness`
+  (direct reclaim) разделены, оба 60. Vendor-замысел: 160/60. Попробовать `swappiness=120–160` при
+  `direct_swappiness=60`, смотреть `pswpout`, `zram mm_stat`, LMK kills, плавность.
+- **B8. `kswapd_threads`** `[R]` риск низкий-средний, подтверждено. `CONFIG_OPLUS_MULTI_KSWAPD=y`,
+  дефолт 1; попробовать `echo 2..4 > /proc/sys/vm/kswapd_threads` под нагрузкой.
+- **B9. `dirty_*` и watermarks** `[R]` риск низкий-средний, подтверждено.
+  Дефолты: `dirty_ratio=20`, `dirty_background_ratio=10`, `dirty_writeback_interval=500` cs.
+  Попробовать 10–15 / 5 или абсолютные `dirty_bytes≈256MiB`/`dirty_background_bytes≈64MiB`;
+  `watermark_scale_factor` 15–20, `extra_free_kbytes` (OOS уже что-то ставит — проверить значение).
+- **B10. zram `mem_limit` и `compact`** `[R]` риск средний/низкий, подтверждено.
+  `echo 2G > /sys/block/zram0/mem_limit` (ограничить worst-case), `echo 1 > /sys/block/zram0/compact`
+  в простое; смотреть `mm_stat` (pages_compacted).
+- **B11. Readahead** `[R]` риск низкий, подтверждено. `/sys/block/sda/queue/read_ahead_kb` (дефолт
+  128) → 256/512 A/B.
+- **B12. `fg_io_opt`** `[R]` риск низкий, подтверждено. `OPLUS_FG_IO_OPT=y`, `/proc/sys/kernel/fg_io_opt=1`,
+  `/sys/block/sda/queue/{fg_io_cnt_max=20,both_io_cnt_max=10}` — работает только на legacy-очереди (CFQ).
+- **B13. `enable_lmk=0` (A/B)** `[R]` риск средний, подтверждено. В ядре есть свой LMK
+  (`CONFIG_ANDROID_LOW_MEMORY_KILLER=y`, пороги 6/8/16/64 МиБ) и одновременно `lmkd` (PSI включён).
+  Проверить, не конфликтуют ли; `echo 0 > /sys/module/lowmemorykiller/parameters/enable_lmk`.
+- **B14. `async_discard` для `/data`** `[R]` риск низкий-средний, подтверждено.
+  `CONFIG_OPLUS_FEATURE_EXT4_ASYNC_DISCARD=y` есть; проверить `/proc/mounts` — если discard нет,
+  попробовать опцию `async_discard` (через init/fstab; не через ядро).
+- **B15. `swapaccount=0` в cmdline** `[R]` риск средний, идея. `CONFIG_MEMCG_SWAP_ENABLED=y`;
+  если memsw-лимиты не используются — убрать per-page учёт при активном zram-свопе.
+- **B16. nandswap** `[R]` — проверить `/proc/swaps`, `/proc/nandswap/*`; в стоке `init.oplus.nandswap.sh`
+  падает и `hal_performance_oplus` получает SELinux-отказ на `/proc/nandswap`. Либо починить
+  (init+policy), либо признать мёртвой фичей (3 kthread + timer при `nandswap_enable=false`).
+
+### 2.3 Хранилище / UFS
+
+- **B17. UFS на legacy SCSI/CFQ, blk-mq выключен по умолчанию** `[R]/[B]` риск высокий, подтверждено.
+  `# CONFIG_SCSI_MQ_DEFAULT is not set`, `CONFIG_DEFAULT_IOSCHED="cfq"`, `mq-deadline`/`kyber` собраны,
+  но у `ufshcd` нет `force_blk_mq`. **Проверить** `/sys/block/sda/queue/scheduler`. Если `[cfq]` —
+  эксперимент: cmdline `scsi_mod.use_blk_mq=1` (без пересборки) или `CONFIG_SCSI_MQ_DEFAULT=y` `[B]`.
+  Важно: `OPLUS_FG_IO_OPT` работает только на legacy-очереди — при переходе на blk-mq он отключится.
+  Риск: стабильность загрузки/хранилища.
+- **B18. `CONFIG_BLK_DEV_THROTTLING` / WBT** — опционально позже, не в приоритете.
+
+### 2.4 Бэкпорты stable 4.14.y (см. также C2)
+
+- **B19. `mm/`**: фиксы swap/zram/zsmalloc/rmap/oom/memcg/page_alloc/compaction (4.14.181→336);
+  конфликты с OPlus `nandswap`, `process_reclaim`, `multi_freearea`.
+- **B20. `fs/`**: seq_file (CVE-2021-33909), ext4 xattr UAF (CVE-2022-1184), overlayfs и др.;
+  конфликты с SUSFS (`fs/namei.c`, `namespace.c`, `stat.c`, `readdir.c`, `super.c`).
+- **B21. `block/` + `drivers/scsi/ufs/`**: blk-mq/requeue/error-path, mq-deadline/CFQ/cgroup, UFS
+  runtime-PM/error handling.
+- **B22. `binder`, `ashmem`, `ion`**: транзакции/refcount/UAF/ioctl-фиксы после 4.14.180 (binder —
+  критичный путь, тестировать загрузку/камеру/графику).
+
+---
+
+## 3. Конфиг / сборка / безопасность / сеть / стабильность
+
+### 3.1 Сразу полезное
+
+- **C1. KPTI: уже выключен загрузчиком** — справочно. В живом `/proc/cmdline` (снято с run25)
+  загрузчик сам добавляет `kpti=off` (вместе с `rcupdate.rcu_expedited=1 rcu_nocbs=0-7 cgroup.memory=nokmem,nosocket`),
+  поэтому «KASLR форсит KPTI» к нашему устройству не относится. **Проверить**
+  `cat /sys/devices/system/cpu/vulnerabilities/meltdown` (ожидается «Not affected»/«Mitigation: none»).
+  Патч `unmap_kernel_at_el0()` не нужен.
+- **C2. Бэкпорт stable 4.14.y (4.14.181 → 4.14.336, затем OpenELA 4.14.337–357)** `[B]` риск
+  средний-высокий, подтверждено. Дерево — 4.14.180 (май 2020), финальный 4.14.336 (янв 2024), далее
+  OpenELA. `CONFIG_MODVERSIONS=y` + `same_magic()` игнорируют версию при наличии CRC, так что
+  вендорские модули продолжат грузиться (CRC-дрейф уже допускает патч 0003). Делать инкрементально
+  (ветками/батчами), а не одним патчем. Применимость CVE к нашему конфигу:
+  - **Применимы**: CVE-2021-22555 (`x_tables` compat), CVE-2022-29581 (`cls_u32`), CVE-2022-27666
+    (`esp6`), CVE-2022-42896 (Bluetooth L2CAP), BleedingTooth (CVE-2020-12351/12352), плюс
+    binder/ashmem/ion/f2fs/ext4/keyring/futex/epoll/tty фиксы.
+  - **Не применимы** (не собрано/слишком новые): nf_tables (выкл), cls_route/cls_tcindex (выкл),
+    hfsc/qfq (выкл), Dirty Pipe (5.8+), OverlayFS CVE-2023-0386 (5.11+), fs_context/watch_queue
+    (5.1/5.8+), io_uring (нет), CVE-2022-2585 (5.7+), CVE-2023-2163 (5.4+).
+- **C3. Убрать `pr_info` на каждый exec в SUSFS-ветке SukiSU** `[B]` риск низкий, подтверждено.
+  `feature/sucompat.c`, `ksu_handle_execveat_init()`: `pr_info("susfs: mark no sucompat checks for pid ...")`
+  без гейта — в `dmesg` десятки строк на загрузку (`tombstoned`, `vdc`, `apexd`, ...). Заменить на
+  `pr_debug_ratelimited`/убрать (патч в `apply_sukisu` после `fetch_sukisu()`).
+- **C4. SUSFS log: выключить** `[R]/[B]` риск низкий, подтверждено. `CONFIG_KSU_SUSFS_ENABLE_LOG=y`
+  по умолчанию; runtime `ksu_susfs enable_log 0`, либо `-d KSU_SUSFS_ENABLE_LOG` в сборке (ноль кода,
+  нет `susfs:` строк в логе).
+- **C5. Настоящий `path_umount()` в SUSFS-режиме** `[B]` риск низкий-средний, подтверждено.
+  В этапе 2 патч 0002 добавляет нормальный `path_umount()` (`can_umount()`+`do_umount()`) в
+  `fs/namespace.c`; в этапе 3 (0009) его нет — используется weak-шим из `kernel_compat.c`
+  (`d_path()`+`set_fs`+`sys_umount`). Перенести хунк в общий патч (или в 0009), чтобы weak
+  перекрылся настоящим. Тест: module mount/unmount у приложения с App Profile.
+- **C6. Allowlist для осознанных дельт конфига** `[B]` риск низкий, подтверждено.
+  `verify_config_parity()` в `scripts/build.sh` пропускает только `MODULE_SIG_FORCE|KSU|KPM|SUSFS`;
+  любая новая `=y` опция валит сборку. Сделать data-driven список `PRODUCTION_CONFIG_DELTAS`
+  (env/массив) для `apply_production_config` + parity + `build-info.txt`.
+- **C7. `CONFIG_DEBUG_INFO` выключить/`DEBUG_INFO_REDUCED`** `[B]` риск низкий, подтверждено.
+  На runtime не влияет; режет время сборки/размер `vmlinux` (BTF/pahole в 4.14 нет). Оставить
+  отдельную debug-сборку для `addr2line`. `FRAME_POINTER` не трогать.
+- **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. Сначала
+  проверить runtime `sysctl -w kernel.dmesg_restrict=1` — не сломается ли `logcat -b kernel` (logd
+  обычно имеет CAP_SYSLOG, но проверить).
+- **C9. LTO: честная картина** — справочно, подтверждено.
+  - Путь `CONFIG_LTO_CLANG` с GNU gold 2.27 в этом окружении нерабочий: нет алиаса
+    `aarch64-linux-androidkernel-ld.gold`, gold 2.27 не понимает `--thinlto-cache-dir`, плагин
+    LLVMgold от clang 13 не гарантирован.
+  - `ld.lld` 13 падает на `R_AARCH64_ABS32` против weak `__crc_gsi_write_channel_scratch`; причина —
+    `union __packed gsi_channel_scratch` в прототипах `include/linux/msm_gsi.h` (строки ~1405/1456),
+    которые genksyms не парсит; в определении союз уже `__packed` (`:989`), в других прототипах —
+    `union gsi_channel_scratch`. Однострочный фикс прототипов может открыть экспериментальный
+    `CONFIG_LTO_CLANG=y` + `CONFIG_THINLTO=y` + `LD=ld.lld` (только ветка эксперимента).
+  - `CONFIG_CFI_CLANG` и `CONFIG_SHADOW_CALL_STACK` — тупик: 32 готовых вендорских `.ko` не
+    инструментированы (CFI cross-DSO и x18 несовместимы).
+- **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. Makefile 4.14
+  эти переменные не обрабатывает (реально используются GNU as/ld 2.27 из GCC 4.9 prebuilt).
+  Убрать/задокументировать, чтобы не путать при планировании LTO.
+- **C11. BBR + FQ** `[B]` риск низкий-средний, подтверждено. Сейчас только `cubic`, `FQ` выкл.
+  Включить `CONFIG_TCP_CONG_ADVANCED=y`, `CONFIG_TCP_CONG_BBR=y`, `CONFIG_NET_SCH_FQ=y`, оставить
+  `DEFAULT_TCP_CONG="cubic"`; включать runtime: `sysctl -w net.ipv4.tcp_congestion_control=bbr`,
+  `net.core.default_qdisc=fq`. 4.14 — BBRv1.
+- **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. List corruption
+  → `BUG()` (перезагрузка через watchdog) вместо WARN+продолжение. `DEBUG_LIST=y` уже есть.
+- **C13. `CONFIG_SOFTLOCKUP_DETECTOR=y` + `CONFIG_WQ_WATCHDOG=y` в прод** `[B]` риск низкий,
+  подтверждено. Сейчас только в diag-сборках; в прод дадут стектрейсы залипаний без diag-пересборки.
+- **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. Минимальные накладные,
+  ловит переполнение стека при `schedule()`.
+- **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. as 2.27 поддерживает,
+  A76/A55 имеют ARMv8.1 LSE; заменяет `ldxr/stxr`-циклы на `ldadd/cas`. Проверить стабильность.
+- **C16. pstore/ramoops: узла нет в обычном DTB** `[B]` риск средний, подтверждено.
+  Конфиг `PSTORE*` полон, но в 25 FDT из `dtb/recovery_dtbo` нет узла `ramoops` (в diag-драйвере
+  регион брался принудительно: `0xa9800000 + 0x400000`). Идея: production-safe драйвер/платформа,
+  регистрирующая ramoops на этот регион (без SELinux-байпаса и дампа в `/data`), либо DTBO-оверлей.
+  Даст `console-ramoops`/`dmesg-ramoops` после падений штатным путём.
+- **C17. `CONFIG_DEBUG_LIST` — оставить** — hardening; выигрыш от отключения <1% (см. A15).
+- **C18. Сеть: sysctl-тюнинг** `[R]` риск низкий, идея: `tcp_slow_start_after_idle=0`,
+  `tcp_notsent_lowat=131072`, `tcp_mtu_probing=1`, `tcp_tw_reuse` — A/B по `iperf3`/`ss -ti`.
+- **C19. Security runtime sysctls** `[R]` риск низкий, подтверждено: `kernel.unprivileged_bpf_disabled=1`,
+  `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1` (после проверки C8), опционально
+  `net.core.bpf_jit_harden=2` (осторожно с eBPF-нетворкингом).
+- **C20. CI/воспроизводимость** `[B]` риск низкий, подтверждено: закрепить `KSU_VERSION` (30201)
+  input'ом вместо запроса к API `main` (версия может «уехать» между сборками); `CCACHE_MAXSIZE` 2G→4–5G;
+  ключ кэша с учётом патчей/конфига; писать версии clang/ld в `build-info.txt`.
+- **C21. Измерения** `[R]` — `perf_event_paranoid=3` из-за `SECURITY_PERF_EVENTS_RESTRICT`; для
+  `simpleperf`/`perf`: `sysctl -w kernel.perf_event_paranoid=2`. Доступны PSI (`/proc/pressure/*`),
+  `/proc/sched_debug`, tracefs (`mount -t tracefs nodev /sys/kernel/tracing`; `FUNCTION_TRACER` выкл,
+  но event tracing есть), `/proc/interrupts`, `time_in_state`, `suspend_stats`.
+- **C22. WireGuard** — в 4.14 нет (5.6+); модуль-совместимость возможна, но для single-Image
+  не рекомендую (userspace `wireguard-go` работает). KSM/THP/zswap/zram-writeback — не включать
+  (аргументы в отчёте субагента: CPU/память/дублирование с zram).
+- **C23. `CONFIG_HZ=100` не менять** (см. A16).
+
+---
+
+## 4. Устройство: тач / дисплей / FOD / аудио / зарядка / модули
+
+### 4.1 Тач (найдены реальные баги совместимости с H.41 DT)
+
+- **D1. Переключение частоты сканирования тача 60/90 Гц отключено из-за переименования свойства** `[B]`
+  риск низкий, подтверждено. Драйвер читает только `lcd_tp_refresh_support`
+  (`vendor/oplus/kernel/touchpanel/oplus_touchscreen/touchpanel_common_driver.c:6615`), создаёт
+  `tp_refresh_wq` только при нём (`:7483`), `lcd_tp_refresh_switch()` гейтится им (`:8213`), вызов из
+  `dsi_display.c:6972`. В H.41 DTBO свойства `lcd_tp_refresh_support` **нет**; в entry 10 есть
+  `lcd_refresh_rate_switch=1`, в entry 0 — ни того, ни другого. В стоковом логе 12 строк
+  `sec_refresh_switch` (включая 60↔90), у нас их нет. Фикс: принимать
+  `lcd_refresh_rate_switch` как алиас и/или для S6SY761 включать по умолчанию.
+- **D2. `charge_detect_support` не включает charge-mode узел** `[B]` риск низкий, подтверждено.
+  `touchpanel_common_driver.c:6579` читает только `charger_pump_support`; в H.41 DTBO entry 10
+  используется `charge_detect_support=1` (entry 0 — старое имя). `/proc/touchpanel/charge_detect`
+  создаётся только при старом флаге (`:4668`); в стоковом логе health HAL пишет узел
+  (`sec_enable_charge_mode`). Фикс: `charger_pump_support || charge_detect_support`.
+- **D3. `touch_hold_support` (H.41 entry 10) не парсится** `[B]` риск низкий, идея.
+  В H.33-исходнике строки нет, touchhold всегда через `SEC_CMD_TOUCHHOLD_SWITCH`. Стоит проверить на
+  устройстве `/proc/touchpanel/fp_enable` при FOD-разблокировке и, если H.41 HAL пишет другой узел,
+  добавить алиас. Драйвер S6SY761 встроен в ядро (`CONFIG_TOUCHPANEL_OPLUS=y`,
+  `CONFIG_TOUCHPANEL_SAMSUNG_S6SY761=y`), не модуль — отсутствие `sec_enable_fingerprint_mode` в наших
+  логах объясняется тем, что HAL не доходит до записи (или пишет другой узел), а не отсутствием драйвера.
+- **D4. Edge limit / double tap / game mode / pen / grip** — по DT и коду гэпов нет (pen не нужен,
+  `CONFIG_TOUCHPANEL_NT_PEN_SUPPORT` off; grip в DT не включён). Только D1–D3.
+
+### 4.2 Дисплей / FOD
+
+- **D5. ~70 DT-свойств команд панели H.41 не парсятся H.40** `[B]` риск средний, подтверждено.
+  В `recovery_dtbo` (entry 10, узел панели `qcom,mdss_dsi_samsung_oneplus_dsc_cmd`) есть свойства,
+  которых нет в H.40 `dsi_defs.h`/`cmd_set_prop_map`: night mode, customer P3/sRGB, DCI-P3 off,
+  AOD-off варианты, HBM-on-1..5, hbm-off-aod-on, ESD longread, panel-id1..7, serial/production/stage
+  info, `qcom,mdss-113mhz-osc-dsi-on-command`, `lm-split`, `mdss-dsc-encoders`, `mdss-bl-high2bit`,
+  `mdss-brightness-default-val`, `platform-reset-gpio-tmo`. Реально используемые в стоковом логе
+  команды (`seed`, `loading-effect`, `aod-hbm-on`, `hbm-off`, `pre/post on/off`, `timing-switch`,
+  gamma switch) в H.40 уже есть. Порты: приоритет — night/P3/sRGB (если нужны режимы цвета), AOD/HBM
+  альтернативы, ESD longread; panel ID/serial — только если нужно.
+- **D6. FOD-тайминги (`oplus,fod-*`) отсутствуют в DT → все 0** `[B]` риск низкий-средний, идея.
+  `oplus_onscreenfingerprint.c:429-530` читает `oplus,fod-{th-brightness,on-vblank,off-vblank,on-delay,off-delay}`
+  и `_above_th`; в H.41 DT их нет, в лог идут `DSI_ERR not defined`, значения 0; для S6E3HC2 часть
+  захардкожена (6500 мкс в `oplus_dc_diming.c:442-446`). Можно добавить дефолты для S6E3HC2 или
+  свойства в DTBO; эффект (мерцание/тайминг) — проверить.
+- **D7. Патч 0004: добавить `read_u64` в fallback-обёртки** `[B]` риск низкий, подтверждено.
+  Сейчас обёрнуты `get_property/read_bool/u32/u32_array/string/find_property/count_u32_elems/get_named_gpio`,
+  но не `.read_u64` (`dsi_parser.h`). Сейчас `read_u64` используется только для `qcom,mdss-dsi-panel-clockrate`
+  (не `oplus,*`), так что влияния нет — задел на будущее.
+- **D8. Лог-строки FOD/HBM/seed в H.40 уже есть** — подтверждено, ничего не делать.
+  `notify fingerpress`, `fingerprint status`, `OnscreenFingerprint mode`, `do not config dimlayer at
+  the fps switch`, `dsi_cmd hbm_brightness*`, seed и gamma switch в H.40 присутствуют; в стоковом H.41
+  просто старые имена `oppo_*` (косметика). `panel_ioctl no function nr = 0x29/0x53` есть и в стоке.
+
+### 4.3 Аудио / зарядка / модули
+
+- **D9. `audio_max98937.ko` импортирует 8 `afe_dsm_*`, которых нет в ядре** `[B]` риск низкий,
+  подтверждено. `afe_dsm_get_calib`, `_post_calib`, `_pre_calib`, `_ramp_dn_cfg`, `_rx_get_params`,
+  `_rx_set_params`, `_set_calib`, `_set_status` — экспортируются в vendor `q6afe.c`, но `q6afe.o` не в
+  стоковом `audio_q6.ko`. На OP7Pro используется `tfa9894` (nxp), так что влияние низкое; можно
+  добавить стабы в `oos12_h41_compat.c`.
+- **D10. Зарядка: H.41-свойства `ibatmax-*`, `max_chg_time_sec`, `overtemp_bat_decidegc` не парсятся**
+  `[B]` риск средний, идея. В H.41 DT `qpnp-smb5` есть `ibatmax-normal/pre-normal/little-cool/cool-thr/
+  little-cold-ma`, `qcom,max_chg_time_sec`, `qcom,overtemp_bat_decidegc`; в H.40 их никто не читает
+  (используются другие свойства/логика). Порт даст паритет термоограничения зарядки; обычная зарядка
+  работает и так.
+- **D11. `qcom,vooc-normal-to-little-cool-current` не парсится** `[B]` риск низкий, идея.
+  Есть в DT `stm8s_fastcg@26`, в `oplus_vooc_fw.c` обработки нет.
+- **D12. Аудио: `oplus,speaker-pa` в vendor-исходнике vs `oppo,speaker-pa` в H.41 DT** — влияет только
+  если пересобирать аудио-модули; текущие стоковые H.41 `.ko` уже содержат `oppo,speaker-pa`
+  (бинарно подтверждено). Ничего не делать для Image-only сборки.
+- **D13. Вендорские модули: 32 `.ko`, vermagic совпадает, подписи чужие (ок через 0003),** из 969
+  импортируемых символов отсутствуют только 8 `afe_dsm_*` (D9). `oppo_*` обёртки из 0003 этим набором
+  не используются (безвредны). Wi-Fi/BT/modem/камера/сенсоры/мотор/три-стейт/haptics/зарядка —
+  символы и DT-совместимости сходятся; отдельных гэпов не найдено. Камера в стоковом логе не
+  упражнялась — проверить на устройстве.
+
+---
+
+## 5. Что нельзя / не стоит
+
+| Идея | Почему |
+|---|---|
+| Разгон/undervolt CPU через OSM LUT | Регистры LUT защищены от записи (XPU/TZ), readback старый и на старте, и в рантайме |
+| `CONFIG_HZ` 100 → 300/1000 | Вендорские `.ko` собраны под HZ=100; vermagic не кодирует HZ — таймауты в модулях поедут |
+| LTO через GNU gold 2.27 | Нет алиаса `aarch64-linux-androidkernel-ld.gold`, gold не понимает ThinLTO-опции, плагин LLVMgold от clang 13 не гарантирован |
+| CFI / Shadow Call Stack | 32 готовых вендорских `.ko` не инструментированы |
+| `CONFIG_TRIM_UNUSED_KSYMS=y` | Отрежет символы, нужные вендорским `.ko` (скрытие SUSFS и так в `scripts/kallsyms.c`) |
+| `CONFIG_LD_DEAD_CODE_DATA_ELIMINATION` | Скрытый символ без prompt, arm64 его не селектит; одного `--gc-sections` мало |
+| `CONFIG_CPU_FREQ_GOV_INTERACTIVE` как основной | WALT + schedutil — штатная пара для SM8150 |
+| KSM / THP / zswap / zram writeback | CPU/память/дублирование с zram и nandswap; на 8 ГиБ выгоды нет |
+| `CONFIG_SECURITY_SELINUX_DEVELOP` / permissive | Уже выключено, безопасность |
+| Убирать `CONFIG_DEBUG_LIST` / `FRAME_POINTER` / `SCHED_DEBUG` | Hardening/стектрейсы/доступ к `/proc/sys/kernel/sched_*` |
+| `CONFIG_DEBUG_INFO` в проде | Только время сборки/размер `vmlinux` — выключить (C7) |
+| WireGuard в ядро | В 4.14 нет; ради одного модуля менять single-Image смысла нет |
+| `KPTI`-патч | `kpti=off` уже приходит от загрузчика (C1) |
+
+---
+
+## 6. Приоритетный план
+
+**Сначала — без пересборки (проверить на устройстве, 10 минут):**
+1. A1 — `scaling_governor` (не `performance` ли где-то).
+2. A2 — schedutil (`pl`, `hispeed_*`, rate limits).
+3. A3/A4 — input boost (`cpu_boost` и `sched_assist`), проверить, что не дублируется.
+4. A6 — `core_ctl` пороги (нули → изоляция не работает).
+5. A8 — GPU `default_pwrlevel`/`idle_timer`.
+6. B7 — `swappiness=120–160` при `direct_swappiness=60`; B8 `kswapd_threads`; B17 — какой планировщик у `sda`.
+7. B5 — `comp_algorithm` zram; B1 — `IonTotalCache`.
+8. D3 — есть ли `/proc/touchpanel/{fp_enable,charge_detect}`.
+
+**Первая пересборка (run27) — безопасные и полезные:**
+- D1 + D2 (тач: refresh switch и charge-detect алиасы) — реальные баги совместимости с H.41 DT;
+- C3 (убрать `pr_info`-спам SUSFS), C4 (`KSU_SUSFS_ENABLE_LOG` off или runtime), C5 (настоящий `path_umount`);
+- C7 (`DEBUG_INFO` off), C13 (`SOFTLOCKUP_DETECTOR`+`WQ_WATCHDOG`), C6 (allowlist дельт);
+- C11 (BBR+FQ), C8 (`DMESG_RESTRICT` — после проверки logcat), C14, C20 (пин KSU_VERSION).
+
+**Вторая пересборка (run28) — память/производительность:**
+- B1 (ION pool), B2 (`ION_DEFER_FREE_NO_SCHED_IDLE`), B3 (memleak debug off), B4 (A/B anti-fragmentation),
+  B5 (zram lz4 default), A18 (`-mtune=cortex-a76`), C15 (`ARM64_LSE_ATOMICS`), D9 (`afe_dsm_*` стабы).
+
+**Крупные этапы (отдельные ветки):**
+- C2 — инкрементальный бэкпорт stable 4.14.181→336→OpenELA 357 (с приоритетом по CVE-матрице).
+- C16 — production-safe ramoops/pstore (нативный сбор логов падений).
+- C9 — эксперимент ThinLTO после фикса `msm_gsi.h` (только ветка).
+- D5/D6/D10/D11 — паритет H.41-фич дисплея/зарядки по мере необходимости.
+
+---
+
+## 7. Команды для снятия runtime-значений (root)
+
+```bash
+# CPU / планировщик / GPU
+for c in 0 4 7; do echo -n "cpu$c gov: "; cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_governor; done
+for p in policy0 policy4 policy7; do echo -n "$p: "; cat /sys/devices/system/cpu/cpufreq/$p/schedutil/{up_rate_limit_us,down_rate_limit_us,hispeed_load,hispeed_freq,pl} | tr '\n' ' '; echo; done
+for c in 0 4 7; do echo -n "cpu$c core_ctl: "; cat /sys/devices/system/cpu/cpu$c/core_ctl/{min_cpus,max_cpus,busy_up_thres,busy_down_thres,enable} | tr '\n' ' '; echo; done
+cat /sys/module/cpu_boost/parameters/input_boost_freq; cat /proc/sys/kernel/input_boost_enabled /proc/sys/kernel/slide_boost_enabled 2>/dev/null
+cat /sys/class/kgsl/kgsl-3d0/{default_pwrlevel,min_pwrlevel,max_pwrlevel,idle_timer,force_no_nap,pmqos_active_latency} 2>/dev/null
+cat /sys/devices/system/cpu/vulnerabilities/meltdown
+for z in /sys/class/thermal/thermal_zone*; do echo -n "$(cat $z/type): "; cat $z/temp; done
+
+# Память / VM / хранилище
+grep -E 'MemTotal|MemFree|MemAvailable|Cached|IonTotalCache|CmaTotal' /proc/meminfo
+cat /sys/block/zram0/comp_algorithm /sys/block/zram0/disksize; cat /proc/swaps
+cat /sys/block/sda/queue/scheduler /sys/block/sda/queue/read_ahead_kb /sys/block/sda/queue/fg_io_cnt_max /sys/block/sda/queue/both_io_cnt_max; cat /proc/sys/kernel/fg_io_opt
+for f in swappiness direct_swappiness kswapd_threads extra_free_kbytes min_free_kbytes watermark_scale_factor dirty_ratio dirty_background_ratio; do echo -n "$f="; cat /proc/sys/vm/$f; done
+cat /sys/module/lowmemorykiller/parameters/{enable_lmk,minfree,adj} 2>/dev/null
+grep ' /data ' /proc/mounts
+
+# Сеть / безопасность
+cat /proc/sys/net/ipv4/tcp_available_congestion_control /proc/sys/net/ipv4/tcp_congestion_control
+cat /proc/sys/kernel/unprivileged_bpf_disabled /proc/sys/kernel/perf_event_paranoid /proc/sys/kernel/kptr_restrict
+
+# Устройство
+ls /proc/touchpanel/
+```
