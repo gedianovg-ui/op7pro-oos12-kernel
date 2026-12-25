@@ -200,6 +200,13 @@ apply_sukisu() {
   if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0010-oos12.1-cpu-osm-lut-dump.patch" ); then
     die "OSM CPU LUT dump patch failed on $KERNEL_SHA"
   fi
+  # Optional OSM LUT override (CPU OC/UV experiments), disabled unless the
+  # kernel command line contains osm_override=<cluster>:<slot>:<freq_khz>:<volt_mv>[,...]
+  # (boot.img header cmdline, see scripts/repack_boot.py --cmdline-append).
+  log "Applying OSM CPU LUT override patch (0011, cmdline osm_override=...)"
+  if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0011-oos12.1-cpu-osm-lut-override.patch" ); then
+    die "OSM CPU LUT override patch failed on $KERNEL_SHA"
+  fi
 
   if [ "$STAGE" = "susfs" ]; then
     # Stage 3: SUSFS v2.4.0 core (0008, rebased for the OOS 12.1 tree: the

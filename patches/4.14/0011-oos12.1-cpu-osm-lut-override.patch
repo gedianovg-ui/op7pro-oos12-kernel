@@ -1,0 +1,114 @@
+--- a/drivers/clk/qcom/clk-cpu-osm.c
++++ b/drivers/clk/qcom/clk-cpu-osm.c
+@@ -34,6 +34,7 @@
+ #include <linux/slab.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/string.h>
+ #include <dt-bindings/clock/qcom,cpucc-sm8150.h>
+ 
+ #include "common.h"
+@@ -934,10 +935,103 @@
+ 	return cycle_counter_ret;
+ }
+ 
++/*
++ * OOS12.1: optional OSM LUT override for experiments (CPU OC/UV/custom steps).
++ * Disabled by default (empty string = stock hardware LUT untouched).
++ *
++ * Syntax: osm_override=<cluster>:<slot>:<freq_khz>:<volt_mv>[,...]
++ *   cluster : 0 = l3, 1 = pwrcl (cpu0-3), 2 = perfcl (cpu4-6), 3 = perfpcl (cpu7)
++ *   slot    : OSM LUT index 0..39
++ *   freq_khz: new frequency in kHz, multiple of 19200; 0 = keep current
++ *   volt_mv : new open-loop voltage in mV (400..1400); 0 = keep current
++ * Can be passed as "osm_override=..." or "clk_cpu_osm.osm_override=..." in
++ * the kernel command line (boot.img header cmdline).
++ */
++static char osm_override[256];
++module_param_string(osm_override, osm_override, sizeof(osm_override), 0444);
++
++static int __init osm_override_setup(char *str)
++{
++	if (str && str[0]) {
++		strlcpy(osm_override, str, sizeof(osm_override));
++		pr_info("osm_override: cmdline override '%s'\n", osm_override);
++	}
++	return 1;
++}
++__setup("osm_override=", osm_override_setup);
++
++static void osm_apply_override(struct clk_osm *c)
++{
++	char buf[256], *p, *tok;
++	unsigned int cluster, slot, freq_khz, volt_mv;
++	u32 raw_f, raw_v, new_f, new_v;
++	int lval;
++
++	if (!osm_override[0] || !c || !c->vbase)
++		return;
++
++	strlcpy(buf, osm_override, sizeof(buf));
++	p = buf;
++	while ((tok = strsep(&p, ",")) != NULL) {
++		if (sscanf(tok, "%u:%u:%u:%u", &cluster, &slot, &freq_khz,
++			   &volt_mv) != 4)
++			continue;
++		if (cluster != c->cluster_num ||
++		    slot >= c->osm_table_size || slot >= OSM_TABLE_SIZE)
++			continue;
++
++		raw_f = clk_osm_read_reg(c, FREQ_REG + slot * OSM_REG_SIZE);
++		raw_v = clk_osm_read_reg(c, VOLT_REG + slot * OSM_REG_SIZE);
++		new_f = raw_f;
++		new_v = raw_v;
++
++		if (freq_khz) {
++			lval = freq_khz / (XO_RATE / 1000);
++			if (lval > 0 && lval <= 0xff &&
++			    (freq_khz % (XO_RATE / 1000)) == 0) {
++				new_f = (raw_f & ~0xffU) | (u32)lval;
++			} else {
++				pr_err("osm_override: bad freq %u kHz (cluster %u slot %u)\n",
++				       freq_khz, cluster, slot);
++			}
++		}
++		if (volt_mv) {
++			if (volt_mv >= 400 && volt_mv <= 1400) {
++				new_v = (raw_v & ~0xfffU) | (volt_mv & 0xfff);
++			} else {
++				pr_err("osm_override: bad volt %u mV (cluster %u slot %u)\n",
++				       volt_mv, cluster, slot);
++			}
++		}
++
++		if (new_f != raw_f) {
++			writel_relaxed(new_f, c->vbase + FREQ_REG +
++				       slot * OSM_REG_SIZE);
++		}
++		if (new_v != raw_v) {
++			writel_relaxed(new_v, c->vbase + VOLT_REG +
++				       slot * OSM_REG_SIZE);
++		}
++		if (new_f != raw_f || new_v != raw_v) {
++			clk_osm_mb(c);
++			raw_f = clk_osm_read_reg(c, FREQ_REG +
++						 slot * OSM_REG_SIZE);
++			raw_v = clk_osm_read_reg(c, VOLT_REG +
++						 slot * OSM_REG_SIZE);
++			pr_info("osm_override: cluster %u slot %u -> freq %u kHz volt %u mV (raw_f 0x%08x raw_v 0x%08x)\n",
++				cluster, slot,
++				(raw_f & 0xff) * (unsigned int)(XO_RATE / 1000),
++				raw_v & 0xfff, raw_f, raw_v);
++		}
++	}
++}
++
+ static int clk_osm_read_lut(struct platform_device *pdev, struct clk_osm *c)
+ {
+ 	u32 data, src, lval, i, j = c->osm_table_size;
+ 
++	osm_apply_override(c);
++
+ 	for (i = 0; i < c->osm_table_size; i++) {
+ 		data = clk_osm_read_reg(c, FREQ_REG + i * OSM_REG_SIZE);
+ 		src = ((data & GENMASK(31, 30)) >> 30);

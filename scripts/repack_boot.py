@@ -119,13 +119,25 @@ def update_avb_hash(vbmeta, new_boot_data):
     return updated
 
 
-def repack(stock_data, new_kernel):
+def repack(stock_data, new_kernel, cmdline_append=None):
     hdr = parse_boot(stock_data)
     page = hdr["page_size"]
     stock_size = len(stock_data)
 
     new_header = bytearray(stock_data[:hdr["header_size"]])
     struct.pack_into("<I", new_header, 8, len(new_kernel))  # kernel_size
+
+    if cmdline_append:
+        raw = bytes(new_header[64:64 + 512])
+        old_cmd = raw.split(b"\0", 1)[0]
+        add = cmdline_append.encode("ascii")
+        if old_cmd:
+            new_cmd = old_cmd + b" " + add
+        else:
+            new_cmd = add
+        if len(new_cmd) >= 512:
+            raise SystemExit("cmdline too long (%d >= 512)" % len(new_cmd))
+        new_header[64:64 + 512] = new_cmd + b"\0" * (512 - len(new_cmd))
 
     kernel_pad = align(len(new_kernel), page)
     ramdisk_pad = align(hdr["ramdisk_size"], page)
@@ -242,11 +254,13 @@ def main():
     ap.add_argument("--stock", required=True, help="stock boot.img")
     ap.add_argument("--image", required=True, help="new raw kernel Image (arch/arm64/boot/Image)")
     ap.add_argument("--out", required=True, help="output boot.img")
+    ap.add_argument("--cmdline-append", default=None,
+                    help="text appended to the boot header cmdline (space-separated)")
     args = ap.parse_args()
 
     stock_data = open(args.stock, "rb").read()
     new_kernel = open(args.image, "rb").read()
-    out_data, info = repack(stock_data, new_kernel)
+    out_data, info = repack(stock_data, new_kernel, args.cmdline_append)
     verify(stock_data, out_data, new_kernel)
     open(args.out, "wb").write(out_data)
 
