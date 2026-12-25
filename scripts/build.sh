@@ -193,8 +193,28 @@ apply_sukisu() {
   grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_SRC/drivers/Kconfig" || \
     sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$KERNEL_SRC/drivers/Kconfig"
 
-  log "Applying OOS 12.1 KSU manual hook patch"
-  ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0002-oos12.1-ksu-manual-hooks.patch" )
+  if [ "$STAGE" = "susfs" ]; then
+    # Stage 3: SUSFS v2.4.0 core (0008, rebased for the OOS 12.1 tree: the
+    # upstream 4.14 patch from JackA1ltman/NonGKI_Kernel_Build_2nd did not
+    # apply to 3 places: fs/namespace.c includes, fs/notify/fdinfo.c
+    # inotify_fdinfo (OOS format without inotify_mark_user_mask) and
+    # fs/proc/task_mmu.c show_smap label) + SUSFS-mode KSU manual hooks (0009).
+    # Patch 0002 is NOT applied in this mode: under CONFIG_KSU_SUSFS SukiSU
+    # expects struct filename based faccessat/stat hooks, the setresuid hook,
+    # the sys_read hook and post-execveat su-fd hook, and has no
+    # ksu_handle_devpts.
+    log "Applying OOS 12.1 SUSFS v2.4.0 patch (0008)"
+    if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0008-oos12.1-susfs-v2.4.0.patch" ); then
+      die "SUSFS v2.4.0 patch failed on $KERNEL_SHA"
+    fi
+    log "Applying OOS 12.1 SUSFS-mode KSU manual hooks patch (0009)"
+    if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch" ); then
+      die "SUSFS-mode KSU manual hooks patch failed on $KERNEL_SHA"
+    fi
+  else
+    log "Applying OOS 12.1 KSU manual hook patch"
+    ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0002-oos12.1-ksu-manual-hooks.patch" )
+  fi
 }
 
 # SukiSU computes KSU_VERSION as 30000 + commits(main) - 4001, and the manager
@@ -328,7 +348,7 @@ apply_stage_patches() {
       apply_sukisu
       ;;
     susfs)
-      die "Stage 'susfs' is not wired up yet: wait for the stage 3 iteration"
+      apply_sukisu
       ;;
   esac
 }
@@ -413,6 +433,20 @@ apply_stage_config() {
       log "Enabling SukiSU config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=n, CONFIG_KPM=n, CONFIG_KSU_DEBUG=n"
       ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
           -e KSU -e KSU_FEATURE_ADBROOT -d KSU_DEBUG -d KPM -d KSU_SUSFS )
+      ;;
+    susfs)
+      # Stage 3: SukiSU + SUSFS v2.4.0. Enable the SUSFS sub-features that
+      # SukiSU's Kconfig defaults to y (spelled out explicitly so a Kconfig
+      # default change cannot silently drop them).
+      log "Enabling SukiSU+SUSFS config: CONFIG_KSU=y, CONFIG_KSU_FEATURE_ADBROOT=y, CONFIG_KSU_SUSFS=y (+ all sub-features), KPM=n, KSU_DEBUG=n"
+      ( cd "$KERNEL_SRC" && scripts/config --file out/.config \
+          -e KSU -e KSU_FEATURE_ADBROOT -d KSU_DEBUG -d KPM \
+          -e KSU_SUSFS \
+          -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_MOUNT -e KSU_SUSFS_SUS_KSTAT \
+          -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_ENABLE_LOG \
+          -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+          -e KSU_SUSFS_OPEN_REDIRECT -e KSU_SUSFS_SUS_MAP \
+          -e KSU_SUSFS_PRIORITY_UID_FILTER )
       ;;
     *)
       die "No config fragment defined for stage '$STAGE' yet"
@@ -649,6 +683,11 @@ EOF
     cat >> "$DIST_DIR/build-info.txt" <<EOF
 sukisu_sha=${SUKISU_SHA}
 sukisu_version=${KSU_VERSION:-unknown}
+EOF
+  fi
+  if [ "$STAGE" = "susfs" ]; then
+    cat >> "$DIST_DIR/build-info.txt" <<EOF
+susfs_version=v2.4.0 (patches 0008+0009)
 EOF
   fi
 

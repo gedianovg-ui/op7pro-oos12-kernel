@@ -11,7 +11,7 @@
 |------|-----|--------|
 | 1 | Чистое стоковое ядро `4.14.180-perf+`, AnyKernel3 zip, проверка и полировка | **Собрано и прошито.** Прогон 6 собрался, но на устройстве дал медленную загрузку/лаги/ошибку «Система Android»/перезагрузку — причина найдена (см. «Полировка этапа 1»), конфиг приведён к продовому, нужен перепрогон `stage=stock` |
 | 2 | SukiSU Nova (`builtin`, ручные хуки для 4.14) | **Собирается после фикса 0007.** Первый прогон `stage=sukisu` упал на `#include <linux/static_call.h>` (нет в 4.14); добавлен патч `0007-sukisu-4.14-legacy-api-compat.patch` (static_call.h, kvcalloc→kvzalloc, 3-арг `access_ok` — как в upstream PR #1081), нужен перепрогон |
-| 3 | SUSFS | **Запланировано.** Официальная ветка `susfs4ksu` `kernel-4.14` — v1.5.5, а SukiSU Nova 3.x ждёт API v2.x; нужен порт SUSFS v2.4.0 на 4.14 (см. ниже) |
+| 3 | SUSFS | **Подключено в workflow** (`stage=susfs`): SUSFS v2.4.0 (патч 0008, перебазирован под OOS 12.1) + хуки KSU для SUSFS-режима (патч 0009); первый прогон компиляции ожидается |
 
 ## Закреплённые версии
 
@@ -330,32 +330,44 @@ bash scripts/verify-device.sh dist/config-stock.config
   `JackA1ltman/NonGKI_Kernel_Build_2nd`) — отдельная итерация после стабилизации
   рута.
 
-## Этап 3: SUSFS (план)
+## Этап 3: SukiSU + SUSFS v2.4.0
 
-Проблема: официальная ветка `simonpunk/susfs4ksu` `kernel-4.14` — это **v1.5.5**
-(последний коммит 02.2025), а код SukiSU Nova 3.x (`builtin`) под
-`CONFIG_KSU_SUSFS` вызывает API v2.x (`susfs_set_current_proc_no_su`,
-`susfs_set_current_proc_umounted`, `susfs_add_sus_path_loop` и т.д.). Поэтому
-прямое наложение v1.5.5 не соберётся.
+Что делает workflow при `stage=susfs` (то же, что `stage=sukisu`, плюс SUSFS):
 
-Варианты (в порядке предпочтения):
-
-1. **Порт SUSFS v2.4.0 на 4.14** — например,
-   `JackA1ltman/NonGKI_Kernel_Build_2nd` → `Patches/Patch/susfs_patch_to_4.14.patch`
-   (обновлён 13.12.2026, синхронизирован с upstream-коммитом
-   `cfa08c385724de6a7c172a0e024b69ca3cd92953`). Наложить на дерево OOS 12.1,
-   включить `CONFIG_KSU_SUSFS=y` и подопции (`SUS_PATH`, `SUS_MOUNT`, `SUS_KSTAT`,
-   `SPOOF_UNAME`, `OPEN_REDIRECT`, `SUS_MAP`, `HIDE_KSU_SUSFS_SYMBOLS`,
-   `SPOOF_CMDLINE_OR_BOOTCONFIG`, `PRIORITY_UID_FILTER`), проверить, что ручные
-   хуки KSU из этапа 2 не конфликтуют с inline-хуками SUSFS (под `CONFIG_KSU_SUSFS`
-   часть прототипов в SukiSU меняется, а `ksu_handle_devpts` отсутствует).
-2. **Ветка `builtin-new`** — там SUSFS-интеграция оформлена как
-   `CONFIG_KSU_SUSFS_INLINE_HOOK` и `KSU_TAMPER_SYSCALL_TABLE` (хуки ставит сам
-   SUSFS-патч в `fs/exec.c`, `fs/namei.c`, `fs/stat.c`, `fs/read_write.c`,
-   `kernel/reboot.c`, `kernel/sys.c`, `drivers/input/input.c`). Минус: KPM на
-   ядрах < 5.10 там отключён.
-3. Собственный минимальный бэкпорт недостающих функций под v1.5.5 — не
-   рекомендуется, больше ручной работы.
+1. Скачивает SukiSU-Nova @ `4bec532` (`builtin`), применяет `0007` (совместимость
+   с 4.14, включая шим `strncpy_from_user_nofault` для SUSFS-ветки `sulog/event.c`),
+   линкует `drivers/kernelsu`.
+2. Применяет `patches/4.14/0008-oos12.1-susfs-v2.4.0.patch` — SUSFS v2.4.0 из
+   `JackA1ltman/NonGKI_Kernel_Build_2nd` (`Patches/Patch/susfs_patch_to_4.14.patch`),
+   перебазированный под дерево OOS 12.1 (исправлены 3 места: include-блок в
+   `fs/namespace.c`; `inotify_fdinfo` в `fs/notify/fdinfo.c` — в дереве OPlus нет
+   `inotify_mark_user_mask()`, маска считается как `mark->mask & IN_ALL_EVENTS`;
+   метка `skip_sus_map_walk` в `fs/proc/task_mmu.c`). Патч добавляет `fs/susfs.c`,
+   `include/linux/susfs.h`, `include/linux/susfs_def.h`, хуки в `fs/namei.c`,
+   `fs/namespace.c`, `fs/proc/*`, `fs/readdir.c`, `fs/stat.c`, `fs/statfs.c`,
+   `fs/super.c`, `kernel/sys.c`, `mm/memory.c`, `security/selinux/avc.c`,
+   `block/ioprio.c`, а также скрытие KSU/SUSFS-символов в `scripts/kallsyms.c`.
+3. Применяет `patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch` **вместо** `0002` —
+   ручные хуки в редакции для `CONFIG_KSU_SUSFS`:
+   - `fs/exec.c` — `ksu_handle_execveat` + `ksu_handle_post_execveat_sucompat`
+     (установка su-fd после успешного exec);
+   - `fs/open.c` — `ksu_handle_faccessat` (сигнатура со `struct filename **`,
+     `getname_flags` + `filename_lookup`);
+   - `fs/stat.c` — `ksu_handle_stat` в `vfs_statx`, `ksu_handle_vfs_fstat` в
+     `vfs_statx_fd` (под `static_key_true ksu_is_init_rc_hook_enabled`);
+   - `fs/namei.c` — `filename_lookup()` перестаёт быть `static`;
+   - `fs/read_write.c` — `ksu_handle_sys_read` в `sys_read`;
+   - `drivers/input/input.c` — `ksu_handle_input_handle_event`;
+   - `kernel/reboot.c` — `ksu_handle_sys_reboot` (команды SUSFS + KSU fd);
+   - `kernel/sys.c` — `ksu_handle_setresuid` в `setresuid` (umount + выдача fd
+     менеджеру в SUSFS-режиме).
+   `ksu_handle_devpts` в SUSFS-ветке SukiSU отсутствует, поэтому хук в
+   `fs/devpts/inode.c` не ставится; `path_umount` берётся из weak-реализации
+   `kernel_compat.c`.
+4. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_SUSFS=y`,
+   `KSU_SUSFS_SUS_PATH/SUS_MOUNT/SUS_KSTAT/SPOOF_UNAME/ENABLE_LOG/`
+   `HIDE_KSU_SUSFS_SYMBOLS/SPOOF_CMDLINE_OR_BOOTCONFIG/OPEN_REDIRECT/SUS_MAP/`
+   `PRIORITY_UID_FILTER=y`, `KPM=n`, `KSU_DEBUG=n`.
 
 Userspace: модуль `susfs4ksu-module` v1.5.2+ (поддерживает SUSFS v2.x) или
 встроенные SUSFS-инструменты SukiSU Nova Manager; бинарь `ksu_susfs` arm64.
@@ -461,6 +473,8 @@ patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойс�
 patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops + kmsg/DT дамп в /data/local/tmp
 patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс NULL-deref в ion_heap_shrink_scan (kswapd0), все этапы
 patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch     # совместимость SukiSU-Nova с 4.14 (static_call.h, kvcalloc, access_ok), этап 2
+patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (перебазирован под OOS 12.1), этап 3
+patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
 dist/                                     # артефакты (в .gitignore)
 ```
 

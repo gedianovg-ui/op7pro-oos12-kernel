@@ -10,7 +10,7 @@ on:
         options:
           - stock
           - sukisu
-          # - susfs    # stage 3: enabled once the SUSFS v2.4.0 4.14 backport is wired up
+          - susfs    # stage 3: SukiSU + SUSFS v2.4.0 (patches 0008/0009)
       kernel_sha:
         description: "OnePlusOSS commit SHA (blank = pinned 180d787684d5965be5145bcfbf666ed427b4ea18)"
         type: string

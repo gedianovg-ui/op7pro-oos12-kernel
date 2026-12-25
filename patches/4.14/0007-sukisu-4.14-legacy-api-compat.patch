@@ -12,6 +12,23 @@
      result = handle_kpm(&cmd);
      return copy_to_user(u64_to_user_ptr(cmd.result_code), &result, sizeof(result)) ? -EFAULT : 0;
  }
+--- a/kernel/kernel_compat.h
++++ b/kernel/kernel_compat.h
+@@ -116,6 +116,14 @@
+     return ret;
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 3, 0) && !defined(KSU_HAS_STRNCPY_FROM_USER_NOFAULT)
++/*
++ * SukiSU's CONFIG_KSU_SUSFS code path calls the native helper directly;
++ * route it through the compat implementation on old kernels.
++ */
++#define strncpy_from_user_nofault ksu_strncpy_from_user_nofault
++#endif
++
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+ // https://elixir.bootlin.com/linux/v4.14.336/source/fs/read_write.c#L418
+ ssize_t ksu_kernel_read_compat(struct file *p, void *buf, size_t count, loff_t *pos)
 --- a/kernel/kernel_includes.h
 +++ b/kernel/kernel_includes.h
 @@ -73,7 +73,6 @@
