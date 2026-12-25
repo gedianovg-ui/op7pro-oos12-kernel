@@ -174,6 +174,17 @@ fetch_sukisu() {
 apply_sukisu() {
   fetch_sukisu
 
+  # SukiSU-Nova builtin @4bec532d assumes a few APIs that do not exist in
+  # Linux 4.14: <linux/static_call.h> (included but unused), kvcalloc()
+  # (4.18+) and the 2-argument access_ok() (5.0+). Same fixes as upstream
+  # PR SukiSU-Nova/SukiSU-Nova#1081 ("kernel: support legacy 4.14 builtin
+  # APIs"), validated by its author against this exact pinned commit.
+  log "Applying SukiSU-Nova 4.14 legacy API compatibility patch (0007)"
+  if ! patch -p1 --fuzz=0 --forward --batch -d "$KERNEL_SRC/KernelSU" \
+      < "$ROOT_DIR/patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch"; then
+    die "SukiSU-Nova 4.14 legacy API compatibility patch failed"
+  fi
+
   log "Linking SukiSU into drivers/kernelsu"
   rm -rf "$KERNEL_SRC/drivers/kernelsu"
   ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"

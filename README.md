@@ -10,7 +10,7 @@
 | Этап | Что | Статус |
 |------|-----|--------|
 | 1 | Чистое стоковое ядро `4.14.180-perf+`, AnyKernel3 zip, проверка и полировка | **Собрано и прошито.** Прогон 6 собрался, но на устройстве дал медленную загрузку/лаги/ошибку «Система Android»/перезагрузку — причина найдена (см. «Полировка этапа 1»), конфиг приведён к продовому, нужен перепрогон `stage=stock` |
-| 2 | SukiSU Nova (`builtin`, ручные хуки для 4.14) | **Подключено в workflow** (`stage=sukisu`), первый прогон компиляции ожидается; патч хуков перебазирован под OOS 12.1 и проверен на чистое применение (`--fuzz=0`) |
+| 2 | SukiSU Nova (`builtin`, ручные хуки для 4.14) | **Собирается после фикса 0007.** Первый прогон `stage=sukisu` упал на `#include <linux/static_call.h>` (нет в 4.14); добавлен патч `0007-sukisu-4.14-legacy-api-compat.patch` (static_call.h, kvcalloc→kvzalloc, 3-арг `access_ok` — как в upstream PR #1081), нужен перепрогон |
 | 3 | SUSFS | **Запланировано.** Официальная ветка `susfs4ksu` `kernel-4.14` — v1.5.5, а SukiSU Nova 3.x ждёт API v2.x; нужен порт SUSFS v2.4.0 на 4.14 (см. ниже) |
 
 ## Закреплённые версии
@@ -286,10 +286,16 @@ bash scripts/verify-device.sh dist/config-stock.config
 
 1. Скачивает `SukiSU-Nova/SukiSU-Nova` @ `4bec532` (ветка `builtin`, tarball без
    `.git`, чтобы Makefile SukiSU не пытался делать `git fetch --unshallow`).
-2. Линкует `drivers/kernelsu -> ../KernelSU/kernel`, добавляет
+2. Применяет `patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch` к
+   `KernelSU/` (аналог upstream PR `SukiSU-Nova/SukiSU-Nova#1081`, проверенный
+   его автором на этом же коммите `4bec532`): убирает неиспользуемый
+   `#include <linux/static_call.h>`, заменяет `kvcalloc()` на `kvzalloc()` для
+   ядер < 4.18 и использует 3-аргументный `access_ok(VERIFY_WRITE, ...)` для
+   ядер < 5.0 (KPM-файлы компилируются в unity-сборке и на 4.14).
+3. Линкует `drivers/kernelsu -> ../KernelSU/kernel`, добавляет
    `obj-$(CONFIG_KSU) += kernelsu/` в `drivers/Makefile` и
    `source "drivers/kernelsu/Kconfig"` в `drivers/Kconfig`.
-3. Применяет `patches/4.14/0002-oos12.1-ksu-manual-hooks.patch` — ручные хуки для
+4. Применяет `patches/4.14/0002-oos12.1-ksu-manual-hooks.patch` — ручные хуки для
    4.14, перебазированные под дерево OOS 12.1:
    - `fs/exec.c` — `ksu_handle_execveat` / `ksu_handle_execveat_sucompat` (после
      проверки `IS_ERR(filename)`);
@@ -300,13 +306,13 @@ bash scripts/verify-device.sh dist/config-stock.config
    - `fs/devpts/inode.c` — `ksu_handle_devpts`;
    - `fs/namespace.c` — `path_umount()`;
    - `kernel/reboot.c` — `ksu_handle_sys_reboot` (supercall).
-4. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_DEBUG=n`,
+5. Конфиг: `CONFIG_KSU=y`, `CONFIG_KSU_FEATURE_ADBROOT=y`, `CONFIG_KSU_DEBUG=n`,
    `CONFIG_KPM=n`, `CONFIG_KSU_SUSFS=n` (в `builtin` Kconfig `KSU_SUSFS` по
    умолчанию `y` — для этапа 2 её обязательно нужно выключать).
-5. Вычисляет `KSU_VERSION = 30000 + commits(main) - 4001` через GitHub API и
+6. Вычисляет `KSU_VERSION = 30000 + commits(main) - 4001` через GitHub API и
    передаёт его в make явно (чтобы rate-limit внутри Makefile SukiSU не уронил
    версию в fallback `13000` и она совпала с Manager).
-6. Собирает и пакует zip (`stage2-sukisu`).
+7. Собирает и пакует zip (`stage2-sukisu`).
 
 После прошивки:
 
@@ -454,6 +460,7 @@ patches/4.14/0003-oos12.1-h41-vendor-module-compat.patch   # совместим�
 patches/4.14/0004-oos12.1-h41-oppo-dt-prop-compat.patch   # fallback свойств DT oppo,* → oplus,* (все этапы)
 patches/4.14/0005-diag-ramoops-dump.patch                 # ТОЛЬКО diag_dump=true: снимок ramoops + kmsg/DT дамп в /data/local/tmp
 patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс NULL-deref в ion_heap_shrink_scan (kswapd0), все этапы
+patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch     # совместимость SukiSU-Nova с 4.14 (static_call.h, kvcalloc, access_ok), этап 2
 dist/                                     # артефакты (в .gitignore)
 ```
 
