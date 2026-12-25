@@ -74,16 +74,16 @@
 +{
 +	int cl, slot, n = 0;
 +
-+	n += scnprintf(buffer + n, PAGE_SIZE - n, "override='%s' ran=%d%d%d%d\n",
++	n += scnprintf(buffer + n, 4096 - n, "override='%s' ran=%d%d%d%d\n",
 +		       osm_override, osm_ov_ran[0], osm_ov_ran[1],
 +		       osm_ov_ran[2], osm_ov_ran[3]);
-+	for (cl = 0; cl < 4 && n < PAGE_SIZE - 128; cl++) {
-+		for (slot = 0; slot < OSM_TABLE_SIZE && n < PAGE_SIZE - 128; slot++) {
++	for (cl = 0; cl < 4 && n < 4096 - 128; cl++) {
++		for (slot = 0; slot < OSM_TABLE_SIZE && n < 4096 - 128; slot++) {
 +			struct osm_ov_result *r = &osm_ov_log[cl][slot];
 +
 +			if (!r->valid)
 +				continue;
-+			n += scnprintf(buffer + n, PAGE_SIZE - n,
++			n += scnprintf(buffer + n, 4096 - n,
 +				       "c%d s%d req_f=0x%08x req_v=0x%08x rb_f=0x%08x rb_v=0x%08x\n",
 +				       cl, slot, r->req_f, r->req_v, r->rb_f, r->rb_v);
 +		}
