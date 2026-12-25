@@ -475,6 +475,7 @@ patches/4.14/0006-oos12.1-ion-fix-freelist-drain-uninit-buffer.patch  # фикс
 patches/4.14/0007-sukisu-4.14-legacy-api-compat.patch     # совместимость SukiSU-Nova с 4.14 (static_call.h, kvcalloc, access_ok), этап 2
 patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (перебазирован под OOS 12.1), этап 3
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
+patches/4.14/0010-oos12.1-cpu-osm-lut-dump.patch         # read-only дамп OSM LUT (/proc/cpu_osm_lut), этапы 2/3 (диагностика таблицы частот CPU)
 dist/                                     # артефакты (в .gitignore)
 ```
 

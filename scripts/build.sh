@@ -193,6 +193,14 @@ apply_sukisu() {
   grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_SRC/drivers/Kconfig" || \
     sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$KERNEL_SRC/drivers/Kconfig"
 
+  # Read-only diagnostic: expose the OSM CPU LUT (frequencies, virtual
+  # corners, open-loop voltages) via /proc/cpu_osm_lut. No register writes;
+  # needed to design a CPU frequency table modification safely.
+  log "Applying OSM CPU LUT dump patch (0010, read-only /proc/cpu_osm_lut)"
+  if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0010-oos12.1-cpu-osm-lut-dump.patch" ); then
+    die "OSM CPU LUT dump patch failed on $KERNEL_SHA"
+  fi
+
   if [ "$STAGE" = "susfs" ]; then
     # Stage 3: SUSFS v2.4.0 core (0008, rebased for the OOS 12.1 tree: the
     # upstream 4.14 patch from JackA1ltman/NonGKI_Kernel_Build_2nd did not

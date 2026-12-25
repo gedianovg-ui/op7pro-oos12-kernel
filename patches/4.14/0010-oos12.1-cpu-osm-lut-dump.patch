@@ -1,0 +1,91 @@
+--- a/drivers/clk/qcom/clk-cpu-osm.c
++++ b/drivers/clk/qcom/clk-cpu-osm.c
+@@ -32,6 +32,8 @@
+ #include <linux/sched.h>
+ #include <linux/cpufreq.h>
+ #include <linux/slab.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
+ #include <dt-bindings/clock/qcom,cpucc-sm8150.h>
+ 
+ #include "common.h"
+@@ -1252,6 +1254,7 @@
+ 	if (rc)
+ 		goto provider_err;
+ 
++	proc_create("cpu_osm_lut", 0444, NULL, &osm_lut_fops);
+ 	pr_info("OSM CPUFreq driver inited\n");
+ 	return 0;
+ 
+@@ -1266,6 +1269,71 @@
+ 	panic("Unable to Setup OSM CPUFreq");
+ }
+ 
++/*
++ * OOS12.1: read-only dump of the OSM hardware LUT (frequencies, virtual
++ * corners, open-loop voltages) for all CPU clusters + L3.
++ * /proc/cpu_osm_lut (0444). Purely diagnostic: no register writes.
++ */
++static void osm_lut_dump_cluster(struct seq_file *m, const char *name,
++				 struct clk_osm *c)
++{
++	int i;
++	u32 f, v;
++
++	if (!c) {
++		seq_printf(m, "== %s: NULL\n", name);
++		return;
++	}
++	seq_printf(m, "== %s: cluster=%u table_size=%u num_entries=%u per_core_dcvs=%d pbase=0x%llx%s\n",
++		   name, c->cluster_num, c->osm_table_size, c->num_entries,
++		   c->per_core_dcvs, (unsigned long long)c->pbase,
++		   c->vbase ? "" : " (vbase NULL)");
++	if (c->hw.init) {
++		seq_printf(m, "   num_rate_max=%u rate_max:",
++			   c->hw.init->num_rate_max);
++		if (c->hw.init->rate_max) {
++			for (i = 0; i < c->hw.init->num_rate_max; i++)
++				seq_printf(m, " %lu", c->hw.init->rate_max[i]);
++		}
++		seq_putc(m, '\n');
++	}
++	if (!c->vbase)
++		return;
++	seq_printf(m, "  idx   freq_hz  corner  volt_mV   raw_freq    raw_volt  note\n");
++	for (i = 0; i < c->osm_table_size && i < OSM_TABLE_SIZE; i++) {
++		f = clk_osm_read_reg(c, FREQ_REG + i * OSM_REG_SIZE);
++		v = clk_osm_read_reg(c, VOLT_REG + i * OSM_REG_SIZE);
++		seq_printf(m, "  %2d %10ld  %6u  %7u   0x%08x  0x%08x  %s\n",
++			   i, c->osm_table[i].frequency,
++			   c->osm_table[i].virtual_corner,
++			   c->osm_table[i].open_loop_volt,
++			   f, v,
++			   (i < c->num_entries) ? "" : "(past terminator)");
++	}
++}
++
++static int osm_lut_show(struct seq_file *m, void *v)
++{
++	osm_lut_dump_cluster(m, "l3", &l3_clk);
++	osm_lut_dump_cluster(m, "pwrcl (cpu0-3)", &pwrcl_clk);
++	osm_lut_dump_cluster(m, "perfcl (cpu4-6)", &perfcl_clk);
++	osm_lut_dump_cluster(m, "perfpcl (cpu7)", &perfpcl_clk);
++	return 0;
++}
++
++static int osm_lut_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, osm_lut_show, NULL);
++}
++
++static const struct file_operations osm_lut_fops = {
++	.owner = THIS_MODULE,
++	.open = osm_lut_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
+ static const struct of_device_id match_table[] = {
+ 	{ .compatible = "qcom,clk-cpu-osm" },
+ 	{ .compatible = "qcom,clk-cpu-osm-sm6150" },
