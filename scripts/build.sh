@@ -621,14 +621,14 @@ build_kernel() {
   # ___kcrctab+gsi_write_channel_scratch (genksyms on 4.14 does not version that
   # export, leaving __crc_gsi_write_channel_scratch as a weak undefined symbol),
   # while GNU ld links it fine (same linker as snowwolf725's working OOS 12 build).
-  # Note: LLVM=1/LLVM_IAS=1 are not parsed by the 4.14 Makefile (GNU as/ld are
-  # always used), so they are not passed.
   local make_args=(
     ARCH=arm64
     SUBARCH=arm64
     CLANG_TRIPLE=aarch64-linux-gnu-
     CROSS_COMPILE=aarch64-linux-androidkernel-
     CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+    LLVM=1
+    LLVM_IAS=1
     O=out
     CC="$kernel_cc"
   )
