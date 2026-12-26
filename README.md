@@ -515,6 +515,7 @@ patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_
 patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
 patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # ION pool: пол 200→64 МиБ, bootup 400→128 МиБ (все этапы)
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
+patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возврат prfm в arch_spin_trylock: длины LL/SC и LSE веток для ARM64_LSE_ATOMICS (все этапы)
 dist/                                     # артефакты (в .gitignore)
 ```
 

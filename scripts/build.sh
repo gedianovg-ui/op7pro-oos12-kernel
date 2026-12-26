@@ -378,6 +378,23 @@ apply_build_fixes() {
       warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # With CONFIG_ARM64_LSE_ATOMICS=y, ARM64_LSE_ATOMIC_INSN() emits an
+  # ALTERNATIVE whose LL/SC and LSE instruction sequences must have the same
+  # length (the .org padding in alternative.h fails otherwise). The OPlus tree
+  # dropped "prfm pstl1strm, %2" from arch_spin_trylock's LL/SC path, leaving 6
+  # instructions vs 7 in the LSE path -> assembler error "attempt to move .org
+  # backwards" in every TU that inlines arch_spin_trylock (spinlock.c, trace.c).
+  # Restore the prefetch (same as upstream v4.14).
+  log "Applying arm64 arch_spin_trylock LSE alternative length fix (0016)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "arch_spin_trylock LSE length fix failed on $KERNEL_SHA"
+      fi
+      warn "arch_spin_trylock LSE length fix did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.
