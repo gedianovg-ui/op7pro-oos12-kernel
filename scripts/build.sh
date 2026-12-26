@@ -429,6 +429,7 @@ apply_production_config() {
 #   LOCKUP_DETECTOR / BOOTPARAM_SOFTLOCKUP_PANIC_VALUE  selected by SOFTLOCKUP
 #   WQ_WATCHDOG          workqueue stall traces in production dmesg
 #   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
+#   DEFAULT_CUBIC        written by the DEFAULT_TCP_CONG choice once TCP_CONG_ADVANCED=y
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -442,6 +443,7 @@ PRODUCTION_CONFIG_DELTAS=(
   TCP_CONG_ADVANCED
   TCP_CONG_BBR
   NET_SCH_FQ
+  DEFAULT_CUBIC
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
