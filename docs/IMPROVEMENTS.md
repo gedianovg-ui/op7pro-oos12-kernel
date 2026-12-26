@@ -41,12 +41,12 @@
 
 ### 1.1 Runtime-тюнинг (без пересборки)
 
-- **A1. Губернатор cpufreq по умолчанию — `performance`** `[R]` риск низкий, подтверждено.
+- **A1. Губернатор cpufreq по умолчанию — `performance`** `[R]` риск низкий, подтверждено. **Проверено run28: на всех кластерах `schedutil` (OOS переключает сам) — не актуально.**
   В конфиге `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y`, `schedutil` собран, но не дефолт. OOS обычно
   сам переключает на `schedutil` при загрузке — **проверить** `scaling_governor` для cpu0/4/7. Если
   где-то остался `performance` — это главный источник расхода; вариант `[B]`:
   `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` (+ в allowlist parity).
-- **A2. Тюнинг schedutil** `[R]` риск низкий, подтверждено.
+- **A2. Тюнинг schedutil** `[R]` риск низкий, подтверждено. **Проверено run28: OOS уже ставит `pl=1`, `hispeed_load=90`, `hispeed_freq` 1209.6/1612.8 МГц, `up_rate_limit=0`, `down` 0/1000 — тюнинг минимальный.**
   По умолчанию `hispeed_freq=0`, `pl=0`, `up/down_rate_limit_us=1000` (из `LATENCY_MULTIPLIER`).
   Крутилки: `/sys/devices/system/cpu/cpufreq/policy{0,4,7}/schedutil/{up_rate_limit_us,down_rate_limit_us,hispeed_load,hispeed_freq,pl}`.
   Кандидаты: `pl=1` (WALT predicted load), `hispeed_load=85–90`, `hispeed_freq` ~1.8–2.0 ГГц на big,
@@ -65,7 +65,7 @@
   `sched_conservative_pl=0`, `sched_walt_rotate_big_tasks=0`. Кандидаты: `sched_group_downmigrate` 85–95,
   `sched_min_task_util_for_boost` 40–60, `sched_walt_rotate_big_tasks=1`, `sched_conservative_pl=1`.
   `sched_boost` (-3..3) — для бенчей.
-- **A6. `core_ctl`: пороги нулевые** `[R]` риск низкий, подтверждено.
+- **A6. `core_ctl`: пороги нулевые** `[R]` риск низкий, подтверждено. **Проверено run28: OOS настраивает big-кластеры (cpu4 min2/max3 60/30, cpu7 min0/max1 60/30); little `enable=0` — не актуально.**
   `busy_up_thres`/`busy_down_thres` по умолчанию нули → CPU всегда «занят» → нет изоляции ядер.
   **Проверить** `/sys/devices/system/cpu/cpu{0,4,7}/core_ctl/*`; если нули — попробовать
   `busy_up_thres="80 80 80"`, `busy_down_thres="60 60 60"`, `offline_delay_ms=100–200`.
@@ -141,7 +141,7 @@
   OPlus 4-бакетный buddy (`multi_freearea.c`, `FREE_AREA_COUNTS=4`, `list_sort_add()`/`page_to_flc()`
   в free/expand, 4-итерационные циклы в `__rmqueue_*`). Отключение вернёт апстримный аллокатор (меньше
   CPU в alloc/free), но возможна фрагментация для order-9 (камера/ION) — тестировать `buddyinfo`.
-- **B5. zram: дефолтный компрессор `lzo`, init не может его сменить** `[B]/[R]` риск низкий, подтверждено.
+- **B5. zram: дефолтный компрессор `lzo`, init не может его сменить** `[B]/[R]` риск низкий, подтверждено. **Проверено run28: активен `zstd` (OOS успевает до swapon) — не актуально.**
   `default_compressor = "lzo"` в `zram_drv.c`; в стоковом логе `init.oplus.nandswap.sh` получает `-EBUSY`
   при попытке сменить `comp_algorithm`/`disksize` после инициализации zram. Варианты: поправить порядок
   в init (userspace) или дефолт `"lz4"` в драйвере. Выигрыш — скорость swap-in/меньше CPU.
@@ -149,7 +149,7 @@
 
 ### 2.2 Runtime-тюнинг (без пересборки)
 
-- **B7. `swappiness` split для zram** `[R]` риск низкий-средний, подтверждено.
+- **B7. `swappiness` split для zram** `[R]` риск низкий-средний, подтверждено. **Проверено run28: уже 160/60 (OOS применил) — не актуально.**
   `CONFIG_OPLUS_ZRAM_OPT=y`: `/proc/sys/vm/swappiness` (kswapd) и `/proc/sys/vm/direct_swappiness`
   (direct reclaim) разделены, оба 60. Vendor-замысел: 160/60. Попробовать `swappiness=120–160` при
   `direct_swappiness=60`, смотреть `pswpout`, `zram mm_stat`, LMK kills, плавность.
@@ -180,7 +180,7 @@
 
 ### 2.3 Хранилище / UFS
 
-- **B17. UFS на legacy SCSI/CFQ, blk-mq выключен по умолчанию** `[R]/[B]` риск высокий, подтверждено.
+- **B17. UFS на legacy SCSI/CFQ, blk-mq выключен по умолчанию** `[R]/[B]` риск высокий, подтверждено. **Проверено run28: `sda` — `[cfq]` (legacy), `fg_io_opt=1`.**
   `# CONFIG_SCSI_MQ_DEFAULT is not set`, `CONFIG_DEFAULT_IOSCHED="cfq"`, `mq-deadline`/`kyber` собраны,
   но у `ufshcd` нет `force_blk_mq`. **Проверить** `/sys/block/sda/queue/scheduler`. Если `[cfq]` —
   эксперимент: cmdline `scsi_mod.use_blk_mq=1` (без пересборки) или `CONFIG_SCSI_MQ_DEFAULT=y` `[B]`.
@@ -240,7 +240,7 @@
 - **C7. `CONFIG_DEBUG_INFO` выключить/`DEBUG_INFO_REDUCED`** `[B]` риск низкий, подтверждено. **✅ run27** (`DEBUG_INFO=n`).
   На runtime не влияет; режет время сборки/размер `vmlinux` (BTF/pahole в 4.14 нет). Оставить
   отдельную debug-сборку для `addr2line`. `FRAME_POINTER` не трогать.
-- **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. Сначала
+- **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. **Проверено runtime: `logcat -b kernel` пуст в обоих режимах, non-root `dmesg` уже запрещён SELinux; при `=1` → EPERM. Безопасно.** Сначала
   проверить runtime `sysctl -w kernel.dmesg_restrict=1` — не сломается ли `logcat -b kernel` (logd
   обычно имеет CAP_SYSLOG, но проверить).
 - **C9. LTO: честная картина** — справочно, подтверждено.
@@ -350,7 +350,7 @@
 ### 4.3 Аудио / зарядка / модули
 
 - **D9. `audio_max98937.ko` импортирует 8 `afe_dsm_*`, которых нет в ядре** `[B]` риск низкий,
-  подтверждено. `afe_dsm_get_calib`, `_post_calib`, `_pre_calib`, `_ramp_dn_cfg`, `_rx_get_params`,
+  подтверждено. **Подтверждено на устройстве (run28): `max98937_dlkm: Unknown symbol afe_dsm_*` ×8, модуль не загружается (из 32 `.ko` грузятся 25).** `afe_dsm_get_calib`, `_post_calib`, `_pre_calib`, `_ramp_dn_cfg`, `_rx_get_params`,
   `_rx_set_params`, `_set_calib`, `_set_status` — экспортируются в vendor `q6afe.c`, но `q6afe.o` не в
   стоковом `audio_q6.ko`. На OP7Pro используется `tfa9894` (nxp), так что влияние низкое; можно
   добавить стабы в `oos12_h41_compat.c`.
@@ -449,3 +449,32 @@ cat /proc/sys/kernel/unprivileged_bpf_disabled /proc/sys/kernel/perf_event_paran
 # Устройство
 ls /proc/touchpanel/
 ```
+
+---
+
+## 8. Проверка run28 на устройстве (26.12.2026)
+
+Что подтверждено:
+- **C3/C4**: в `dmesg` 0 строк `susfs: mark no sucompat checks` и 0 строк `susfs` — спам убран, лог SUSFS выключен.
+- **C5**: `path_umount` в `/proc/kallsyms` (настоящая реализация, не weak-шим).
+- **C11**: `tcp_available_congestion_control` = `cubic reno bbr`, текущий `cubic`.
+- **C13**: `watchdog=1`, `watchdog_thresh=10`, `softlockup_all_cpu_backtrace`/`soft_watchdog` присутствуют.
+- **C20**: сборка с закреплённым `KSU_VERSION=30201`.
+- Ошибок/варнингов ядра в dmesg нет (нет soft lockup, workqueue stall, WARNING, BUG, Oops). `wglink_dlkm: module verification failed` — ожидаемо (`MODULE_SIG_FORCE=n`).
+- **D9 подтверждён**: `max98937_dlkm` не грузится (8 × `Unknown symbol afe_dsm_*`); загружено 25 из 32 модулей.
+- **Новый гэп (stealth)**: в `/proc/kallsyms` видны 89 символов `ksu_*` и 1 `susfs_*` (адреса нулевые). Причина:
+  SUSFS-скрытие в `scripts/kallsyms.c` сравнивает имена **точно** со списком `ksu_susfs_prefixes[]`,
+  собранным под старую версию KSU; символы текущего SukiSU 30201 в список не входят. Идея: скрывать
+  по префиксам (`ksu_`, `__ksu_`, `susfs_`, `kernelsu`) при `--ksu-susfs-symbol-hide`.
+
+Базовые runtime-значения (для планирования, снято на run28):
+- governor: `schedutil` (все кластеры); schedutil: `pl=1`, `hispeed_load=90`, `hispeed_freq` 1209600/1612800/1612800, `up_rate_limit=0`, `down` 0/1000/1000.
+- core_ctl: cpu0 `enable=0`; cpu4 min2/max3 up60/down30; cpu7 min0/max1 up60/down30.
+- mem: MemTotal 7.64 ГиБ, MemAvailable ~4.25 ГиБ, `IonTotalCache` ~197 МиБ (на полу 200 МиБ), CMA 296 МиБ.
+- zram: `[zstd]`, 4 ГиБ, занято ~0.9 ГиБ; `/proc/swaps` priority 32758 (nandswap).
+- VM: `swappiness=160`, `direct_swappiness=60`, `kswapd_threads=1`, `extra_free_kbytes=62191`, `min_free_kbytes=10816`, `watermark_scale_factor=1`, `dirty_ratio=20`, `dirty_background_ratio=5`.
+- UFS: `sda` — `[cfq]` (legacy), `read_ahead_kb=128`, `fg_io_cnt_max=20`, `both_io_cnt_max=10`, `fg_io_opt=1`.
+- LMK: `enable_lmk=1`; `process_reclaim=1`.
+- GPU: `default_pwrlevel=4`, `min_pwrlevel=4`, `max_pwrlevel=0`, `idle_timer=80`, `force_no_nap=1`, `pmqos_active_latency=44`.
+- sysctl: `kptr_restrict=2`, `perf_event_paranoid=-1` (OOS), `unprivileged_bpf_disabled=0`, `dmesg_restrict=0`.
+- touch: `sec_refresh_switch` 60/90 Гц работает; `sec_enable_fingerprint_mode: touchhold_enable: 0` при инициализации.
