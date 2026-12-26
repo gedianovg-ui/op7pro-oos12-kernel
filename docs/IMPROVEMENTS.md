@@ -109,7 +109,7 @@
   (vermagic не кодирует HZ) — смена на 300/1000 молча утроит/удесятерит все таймауты в модулях.
 - **A17. LTO/CFI** — см. C9: с GNU ld 2.27 нереально; только экспериментальный `ld.lld` после
   однострочного фикса genksyms. CFI/SCS несовместимы с готовыми вендорскими модулями.
-- **A18. `KCFLAGS="-mtune=cortex-a76"`** `[B]` риск низкий, идея — планировщик инструкций под
+- **A18. `KCFLAGS="-mtune=cortex-a76"`** `[B]` риск низкий, идея. **✅ run29**. Планировщик инструкций под
   A76 (gold), без новых ISA-фич (безопасно для A55). `-mcpu=cortex-a76` — рискованно.
 - **A22. `CONFIG_CPU_FREQ_GOV_INTERACTIVE`** — включать не рекомендую (WALT+schedutil — штатная пара).
 - **A23. `OPLUS_DRG` / `GKI_CPUFREQ_BOUNCING`** — не включать (GKI-ориентировано, на 4.14 выключено).
@@ -122,17 +122,17 @@
 
 ### 2.1 Пересборка (код/константы/конфиг)
 
-- **B1. ION system heap: пулы до ~800 МиБ на старте и пол 200 МиБ** `[B]` риск средний, подтверждено.
+- **B1. ION system heap: пулы до ~800 МиБ на старте и пол 200 МиБ** `[B]` риск средний, подтверждено. **✅ run29** (пол 200→64 МиБ, bootup 400→128 МиБ, патч 0014; проверить камеру).
   `drivers/staging/android/ion/ion_system_heap.c`: `MIN_ION_POOL_PAGES=51200` (200 МиБ),
   `MIN_ION_POOL_PAGES_BOOTUP=102400` (400 МиБ); `fill_pool_kworkthread()` наполняет cached до 400 МиБ и
   uncached до суммарных 800 МиБ; `ion_system_heap_shrink()` не опускает ниже 200 МиБ.
   **Проверить** `grep IonTotalCache /proc/meminfo`. Уменьшение констант (напр. 50 МиБ пол / 100 МиБ
   фаза) — крупнейший рычаг по свободной памяти, но может поднять задержку запуска камеры и
   выделений высоких порядков (A/B обязателен).
-- **B2. `CONFIG_ION_DEFER_FREE_NO_SCHED_IDLE=y`** `[B]` риск низкий-средний, подтверждено.
+- **B2. `CONFIG_ION_DEFER_FREE_NO_SCHED_IDLE=y`** `[B]` риск низкий-средний, подтверждено. **✅ run29**.
   `ion_heap_init_deferred_free()` переводит поток deferred-free в `SCHED_IDLE` — освобождение буферов
   может откладываться под нагрузкой. Включить опцию (в Kconfig help: «если не уверены — Y»).
-- **B3. Учёт memleak-debug на горячем пути** `[B]` риск низкий, подтверждено.
+- **B3. Учёт memleak-debug на горячем пути** `[B]` риск низкий, подтверждено. **✅ run29** (`DUMP_TASKS_MEM=n`, `KMALLOC_DEBUG=n`, `VMALLOC_DEBUG=n`).
   `CONFIG_DUMP_TASKS_MEM=y`, `CONFIG_KMALLOC_DEBUG=y`, `CONFIG_VMALLOC_DEBUG=y`: в `ion.c` каждый
   alloc/destroy буфера делает `get_task_struct`/`atomic64_add`; в `slab_common.c` — ветка в
   `kmalloc_slab()`. Отключение убирает накладные расходы (теряется диагностика утечек;
@@ -240,7 +240,7 @@
 - **C7. `CONFIG_DEBUG_INFO` выключить/`DEBUG_INFO_REDUCED`** `[B]` риск низкий, подтверждено. **✅ run27** (`DEBUG_INFO=n`).
   На runtime не влияет; режет время сборки/размер `vmlinux` (BTF/pahole в 4.14 нет). Оставить
   отдельную debug-сборку для `addr2line`. `FRAME_POINTER` не трогать.
-- **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. **Проверено runtime: `logcat -b kernel` пуст в обоих режимах, non-root `dmesg` уже запрещён SELinux; при `=1` → EPERM. Безопасно.** Сначала
+- **C8. `CONFIG_SECURITY_DMESG_RESTRICT=y`** `[B]` риск низкий-средний, подтверждено. **Проверено runtime: `logcat -b kernel` пуст в обоих режимах, non-root `dmesg` уже запрещён SELinux; при `=1` → EPERM. Безопасно. ✅ run29.** Сначала
   проверить runtime `sysctl -w kernel.dmesg_restrict=1` — не сломается ли `logcat -b kernel` (logd
   обычно имеет CAP_SYSLOG, но проверить).
 - **C9. LTO: честная картина** — справочно, подтверждено.
@@ -254,20 +254,20 @@
     `CONFIG_LTO_CLANG=y` + `CONFIG_THINLTO=y` + `LD=ld.lld` (только ветка эксперимента).
   - `CONFIG_CFI_CLANG` и `CONFIG_SHADOW_CALL_STACK` — тупик: 32 готовых вендорских `.ko` не
     инструментированы (CFI cross-DSO и x18 несовместимы).
-- **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. Makefile 4.14
+- **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. **✅ run29** (убраны из make_args). Makefile 4.14
   эти переменные не обрабатывает (реально используются GNU as/ld 2.27 из GCC 4.9 prebuilt).
   Убрать/задокументировать, чтобы не путать при планировании LTO.
 - **C11. BBR + FQ** `[B]` риск низкий-средний, подтверждено. **✅ run27** (собраны, дефолт cubic; включение runtime). Сейчас только `cubic`, `FQ` выкл.
   Включить `CONFIG_TCP_CONG_ADVANCED=y`, `CONFIG_TCP_CONG_BBR=y`, `CONFIG_NET_SCH_FQ=y`, оставить
   `DEFAULT_TCP_CONG="cubic"`; включать runtime: `sysctl -w net.ipv4.tcp_congestion_control=bbr`,
   `net.core.default_qdisc=fq`. 4.14 — BBRv1.
-- **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. List corruption
+- **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. **✅ run29**. List corruption
   → `BUG()` (перезагрузка через watchdog) вместо WARN+продолжение. `DEBUG_LIST=y` уже есть.
 - **C13. `CONFIG_SOFTLOCKUP_DETECTOR=y` + `CONFIG_WQ_WATCHDOG=y` в прод** `[B]` риск низкий,
   подтверждено. **✅ run27**. Сейчас только в diag-сборках; в прод дадут стектрейсы залипаний без diag-пересборки.
-- **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. Минимальные накладные,
+- **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. **✅ run29**. Минимальные накладные,
   ловит переполнение стека при `schedule()`.
-- **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. as 2.27 поддерживает,
+- **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. **✅ run29**. as 2.27 поддерживает,
   A76/A55 имеют ARMv8.1 LSE; заменяет `ldxr/stxr`-циклы на `ldadd/cas`. Проверить стабильность.
 - **C16. pstore/ramoops: узла нет в обычном DTB** `[B]` риск средний, подтверждено.
   Конфиг `PSTORE*` полон, но в 25 FDT из `dtb/recovery_dtbo` нет узла `ramoops` (в diag-драйвере
@@ -338,7 +338,7 @@
   и `_above_th`; в H.41 DT их нет, в лог идут `DSI_ERR not defined`, значения 0; для S6E3HC2 часть
   захардкожена (6500 мкс в `oplus_dc_diming.c:442-446`). Можно добавить дефолты для S6E3HC2 или
   свойства в DTBO; эффект (мерцание/тайминг) — проверить.
-- **D7. Патч 0004: добавить `read_u64` в fallback-обёртки** `[B]` риск низкий, подтверждено.
+- **D7. Патч 0004: добавить `read_u64` в fallback-обёртки** `[B]` риск низкий, подтверждено. **✅ run29** (патч 0015).
   Сейчас обёрнуты `get_property/read_bool/u32/u32_array/string/find_property/count_u32_elems/get_named_gpio`,
   но не `.read_u64` (`dsi_parser.h`). Сейчас `read_u64` используется только для `qcom,mdss-dsi-panel-clockrate`
   (не `oplus,*`), так что влияния нет — задел на будущее.
@@ -350,7 +350,7 @@
 ### 4.3 Аудио / зарядка / модули
 
 - **D9. `audio_max98937.ko` импортирует 8 `afe_dsm_*`, которых нет в ядре** `[B]` риск низкий,
-  подтверждено. **Подтверждено на устройстве (run28): `max98937_dlkm: Unknown symbol afe_dsm_*` ×8, модуль не загружается (из 32 `.ko` грузятся 25).** `afe_dsm_get_calib`, `_post_calib`, `_pre_calib`, `_ramp_dn_cfg`, `_rx_get_params`,
+  подтверждено. **Подтверждено на устройстве (run28): `max98937_dlkm: Unknown symbol afe_dsm_*` ×8, модуль не загружается (из 32 `.ko` грузятся 25). ✅ run29** (патч 0012: стабы в `oos12_h41_compat.c`). `afe_dsm_get_calib`, `_post_calib`, `_pre_calib`, `_ramp_dn_cfg`, `_rx_get_params`,
   `_rx_set_params`, `_set_calib`, `_set_status` — экспортируются в vendor `q6afe.c`, но `q6afe.o` не в
   стоковом `audio_q6.ko`. На OP7Pro используется `tfa9894` (nxp), так что влияние низкое; можно
   добавить стабы в `oos12_h41_compat.c`.
@@ -462,10 +462,10 @@ ls /proc/touchpanel/
 - **C20**: сборка с закреплённым `KSU_VERSION=30201`.
 - Ошибок/варнингов ядра в dmesg нет (нет soft lockup, workqueue stall, WARNING, BUG, Oops). `wglink_dlkm: module verification failed` — ожидаемо (`MODULE_SIG_FORCE=n`).
 - **D9 подтверждён**: `max98937_dlkm` не грузится (8 × `Unknown symbol afe_dsm_*`); загружено 25 из 32 модулей.
-- **Новый гэп (stealth)**: в `/proc/kallsyms` видны 89 символов `ksu_*` и 1 `susfs_*` (адреса нулевые). Причина:
-  SUSFS-скрытие в `scripts/kallsyms.c` сравнивает имена **точно** со списком `ksu_susfs_prefixes[]`,
-  собранным под старую версию KSU; символы текущего SukiSU 30201 в список не входят. Идея: скрывать
-  по префиксам (`ksu_`, `__ksu_`, `susfs_`, `kernelsu`) при `--ksu-susfs-symbol-hide`.
+- **Гэп (stealth), исправлен в run29**: в `/proc/kallsyms` были видны 89 символов `ksu_*` и 1 `susfs_*`
+  (адреса нулевые), т.к. SUSFS-скрытие в `scripts/kallsyms.c` сравнивало имена **точно** со списком
+  `ksu_susfs_prefixes[]` от старой версии KSU. **✅ run29**: патч 0013 добавляет скрытие по префиксам
+  `ksu_`, `__ksu_`, `susfs_`, `kernelsu`.
 
 Базовые runtime-значения (для планирования, снято на run28):
 - governor: `schedutil` (все кластеры); schedutil: `pl=1`, `hispeed_load=90`, `hispeed_freq` 1209600/1612800/1612800, `up_rate_limit=0`, `down` 0/1000/1000.
