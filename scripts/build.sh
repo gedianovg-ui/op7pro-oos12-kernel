@@ -222,14 +222,6 @@ apply_sukisu() {
     if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0008-oos12.1-susfs-v2.4.0.patch" ); then
       die "SUSFS v2.4.0 patch failed on $KERNEL_SHA"
     fi
-    # The SUSFS 4.14 port hides KSU/SUSFS symbols from kallsyms by exact name
-    # match against a list built for an older KernelSU; SukiSU 30201 exports
-    # additional ksu_*/susfs_* symbols that stay visible in /proc/kallsyms.
-    # Extend the hide to the ksu_/__ksu_/susfs_/kernelsu prefixes.
-    log "Applying SUSFS kallsyms prefix-hide patch (0013)"
-    if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch" ); then
-      die "SUSFS kallsyms prefix-hide patch failed on $KERNEL_SHA"
-    fi
     log "Applying OOS 12.1 SUSFS-mode KSU manual hooks patch (0009)"
     if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch" ); then
       die "SUSFS-mode KSU manual hooks patch failed on $KERNEL_SHA"
@@ -337,64 +329,6 @@ apply_build_fixes() {
       warn "ion freelist drain fix did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
-  # H.41 audio_max98937.ko imports 8 afe_dsm_* helpers that stock audio_q6.ko
-  # does not export, so modprobe fails with "Unknown symbol afe_dsm_*". The
-  # OP7Pro uses tfa9894, so export no-op stubs to let the module load cleanly.
-  log "Applying H.41 afe_dsm_* compatibility stubs patch (0012)"
-  (
-    cd "$KERNEL_SRC"
-    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch"; then
-      if [ "$strict" = 1 ]; then
-        die "afe_dsm compatibility stubs patch failed on $KERNEL_SHA"
-      fi
-      warn "afe_dsm compatibility stubs patch did not apply cleanly on $KERNEL_SHA (continuing)"
-    fi
-  )
-  # ION system heap pins at least 200 MB in its page pools and pre-fills up to
-  # 800 MB at boot (MIN_ION_POOL_PAGES / MIN_ION_POOL_PAGES_BOOTUP). Lower the
-  # floor to 64 MB and the bootup target to 128 MB per pool phase to give the
-  # ~200 MB back to apps/page cache; camera latency is checked on device.
-  log "Applying ION pool floor reduction patch (0014: 200->64 MB floor, 400->128 MB bootup)"
-  (
-    cd "$KERNEL_SRC"
-    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch"; then
-      if [ "$strict" = 1 ]; then
-        die "ION pool floor reduction patch failed on $KERNEL_SHA"
-      fi
-      warn "ION pool floor reduction patch did not apply cleanly on $KERNEL_SHA (continuing)"
-    fi
-  )
-  # Patch 0004 wrapped get_property/read_bool/read_u32/u32_array/string in the
-  # dsi_parser utils for the legacy "oppo," DT prefix, but left read_u64 as the
-  # raw of_property_read_u64. Add the same fallback for symmetry (no current
-  # caller uses read_u64 with an oplus,* property).
-  log "Applying dsi_parser read_u64 oppo fallback patch (0015)"
-  (
-    cd "$KERNEL_SRC"
-    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch"; then
-      if [ "$strict" = 1 ]; then
-        die "dsi read_u64 oppo fallback patch failed on $KERNEL_SHA"
-      fi
-      warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
-    fi
-  )
-  # With CONFIG_ARM64_LSE_ATOMICS=y, ARM64_LSE_ATOMIC_INSN() emits an
-  # ALTERNATIVE whose LL/SC and LSE instruction sequences must have the same
-  # length (the .org padding in alternative.h fails otherwise). The OPlus tree
-  # dropped "prfm pstl1strm, %2" from arch_spin_trylock's LL/SC path, leaving 6
-  # instructions vs 7 in the LSE path -> assembler error "attempt to move .org
-  # backwards" in every TU that inlines arch_spin_trylock (spinlock.c, trace.c).
-  # Restore the prefetch (same as upstream v4.14).
-  log "Applying arm64 arch_spin_trylock LSE alternative length fix (0016)"
-  (
-    cd "$KERNEL_SRC"
-    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch"; then
-      if [ "$strict" = 1 ]; then
-        die "arch_spin_trylock LSE length fix failed on $KERNEL_SHA"
-      fi
-      warn "arch_spin_trylock LSE length fix did not apply cleanly on $KERNEL_SHA (continuing)"
-    fi
-  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.
@@ -481,11 +415,7 @@ apply_production_config() {
       -e SOFTLOCKUP_DETECTOR -e WQ_WATCHDOG \
       -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC \
       -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
-      -e TCP_CONG_BBR -e NET_SCH_FQ \
-      -e ION_DEFER_FREE_NO_SCHED_IDLE \
-      -d DUMP_TASKS_MEM -d KMALLOC_DEBUG -d VMALLOC_DEBUG \
-      -e SCHED_STACK_END_CHECK -e BUG_ON_DATA_CORRUPTION \
-      -e SECURITY_DMESG_RESTRICT -e ARM64_LSE_ATOMICS
+      -e TCP_CONG_BBR -e NET_SCH_FQ
   )
 }
 
@@ -500,13 +430,6 @@ apply_production_config() {
 #   WQ_WATCHDOG          workqueue stall traces in production dmesg
 #   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
 #   DEFAULT_CUBIC        written by the DEFAULT_TCP_CONG choice once TCP_CONG_ADVANCED=y
-#   ION_DEFER_FREE_NO_SCHED_IDLE  ion deferred-free thread not forced to SCHED_IDLE
-#   DUMP_TASKS_MEM / KMALLOC_DEBUG / VMALLOC_DEBUG  off: drop OPlus memleak-debug
-#                        accounting from ION/kmalloc/vmalloc hot paths
-#   SCHED_STACK_END_CHECK  stack overrun check on schedule()
-#   BUG_ON_DATA_CORRUPTION  list corruption -> BUG (DEBUG_LIST already on)
-#   SECURITY_DMESG_RESTRICT  unprivileged kernel log read requires CAP_SYSLOG
-#   ARM64_LSE_ATOMICS    use ARMv8.1 LSE atomics on Kryo 485 (A76/A55)
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -521,14 +444,6 @@ PRODUCTION_CONFIG_DELTAS=(
   TCP_CONG_BBR
   NET_SCH_FQ
   DEFAULT_CUBIC
-  ION_DEFER_FREE_NO_SCHED_IDLE
-  DUMP_TASKS_MEM
-  KMALLOC_DEBUG
-  VMALLOC_DEBUG
-  SCHED_STACK_END_CHECK
-  BUG_ON_DATA_CORRUPTION
-  SECURITY_DMESG_RESTRICT
-  ARM64_LSE_ATOMICS
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
@@ -707,16 +622,13 @@ build_kernel() {
   # export, leaving __crc_gsi_write_channel_scratch as a weak undefined symbol),
   # while GNU ld links it fine (same linker as snowwolf725's working OOS 12 build).
   # Note: LLVM=1/LLVM_IAS=1 are not parsed by the 4.14 Makefile (GNU as/ld are
-  # always used), so they are not passed. KCFLAGS tunes code generation for the
-  # Kryo 485 big cores (Cortex-A76; -mtune only affects scheduling, no new ISA
-  # features, so the A55-derived little cores are unaffected).
+  # always used), so they are not passed.
   local make_args=(
     ARCH=arm64
     SUBARCH=arm64
     CLANG_TRIPLE=aarch64-linux-gnu-
     CROSS_COMPILE=aarch64-linux-androidkernel-
     CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-    KCFLAGS="-mtune=cortex-a76"
     O=out
     CC="$kernel_cc"
   )
@@ -822,7 +734,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, DUMP_TASKS_MEM=n, KMALLOC_DEBUG=n, VMALLOC_DEBUG=n, SCHED_STACK_END_CHECK=y, BUG_ON_DATA_CORRUPTION=y, SECURITY_DMESG_RESTRICT=y, ARM64_LSE_ATOMICS=y; KCFLAGS=-mtune=cortex-a76" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)

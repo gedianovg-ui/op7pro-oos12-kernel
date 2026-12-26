@@ -109,7 +109,7 @@
   (vermagic не кодирует HZ) — смена на 300/1000 молча утроит/удесятерит все таймауты в модулях.
 - **A17. LTO/CFI** — см. C9: с GNU ld 2.27 нереально; только экспериментальный `ld.lld` после
   однострочного фикса genksyms. CFI/SCS несовместимы с готовыми вендорскими модулями.
-- **A18. `KCFLAGS="-mtune=cortex-a76"`** `[B]` риск низкий, идея. **✅ run29**. Планировщик инструкций под
+- **A18. `KCFLAGS="-mtune=cortex-a76"`** `[B]` риск низкий, идея. **⚠ run29 → откатано в run31 (регрессия)**. Планировщик инструкций под
   A76 (gold), без новых ISA-фич (безопасно для A55). `-mcpu=cortex-a76` — рискованно.
 - **A22. `CONFIG_CPU_FREQ_GOV_INTERACTIVE`** — включать не рекомендую (WALT+schedutil — штатная пара).
 - **A23. `OPLUS_DRG` / `GKI_CPUFREQ_BOUNCING`** — не включать (GKI-ориентировано, на 4.14 выключено).
@@ -122,17 +122,17 @@
 
 ### 2.1 Пересборка (код/константы/конфиг)
 
-- **B1. ION system heap: пулы до ~800 МиБ на старте и пол 200 МиБ** `[B]` риск средний, подтверждено. **✅ run29** (пол 200→64 МиБ, bootup 400→128 МиБ, патч 0014; проверить камеру).
+- **B1. ION system heap: пулы до ~800 МиБ на старте и пол 200 МиБ** `[B]` риск средний, подтверждено. **⚠ run29 → откатано в run31 (регрессия)** (пол 200→64 МиБ, bootup 400→128 МиБ, патч 0014; проверить камеру).
   `drivers/staging/android/ion/ion_system_heap.c`: `MIN_ION_POOL_PAGES=51200` (200 МиБ),
   `MIN_ION_POOL_PAGES_BOOTUP=102400` (400 МиБ); `fill_pool_kworkthread()` наполняет cached до 400 МиБ и
   uncached до суммарных 800 МиБ; `ion_system_heap_shrink()` не опускает ниже 200 МиБ.
   **Проверить** `grep IonTotalCache /proc/meminfo`. Уменьшение констант (напр. 50 МиБ пол / 100 МиБ
   фаза) — крупнейший рычаг по свободной памяти, но может поднять задержку запуска камеры и
   выделений высоких порядков (A/B обязателен).
-- **B2. `CONFIG_ION_DEFER_FREE_NO_SCHED_IDLE=y`** `[B]` риск низкий-средний, подтверждено. **✅ run29**.
+- **B2. `CONFIG_ION_DEFER_FREE_NO_SCHED_IDLE=y`** `[B]` риск низкий-средний, подтверждено. **⚠ run29 → откатано в run31 (регрессия)**.
   `ion_heap_init_deferred_free()` переводит поток deferred-free в `SCHED_IDLE` — освобождение буферов
   может откладываться под нагрузкой. Включить опцию (в Kconfig help: «если не уверены — Y»).
-- **B3. Учёт memleak-debug на горячем пути** `[B]` риск низкий, подтверждено. **✅ run29** (`DUMP_TASKS_MEM=n`, `KMALLOC_DEBUG=n`, `VMALLOC_DEBUG=n`).
+- **B3. Учёт memleak-debug на горячем пути** `[B]` риск низкий, подтверждено. **⚠ run29 → откатано в run31 (регрессия)** (`DUMP_TASKS_MEM=n`, `KMALLOC_DEBUG=n`, `VMALLOC_DEBUG=n`).
   `CONFIG_DUMP_TASKS_MEM=y`, `CONFIG_KMALLOC_DEBUG=y`, `CONFIG_VMALLOC_DEBUG=y`: в `ion.c` каждый
   alloc/destroy буфера делает `get_task_struct`/`atomic64_add`; в `slab_common.c` — ветка в
   `kmalloc_slab()`. Отключение убирает накладные расходы (теряется диагностика утечек;
@@ -254,20 +254,20 @@
     `CONFIG_LTO_CLANG=y` + `CONFIG_THINLTO=y` + `LD=ld.lld` (только ветка эксперимента).
   - `CONFIG_CFI_CLANG` и `CONFIG_SHADOW_CALL_STACK` — тупик: 32 готовых вендорских `.ko` не
     инструментированы (CFI cross-DSO и x18 несовместимы).
-- **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. **✅ run29** (убраны из make_args). Makefile 4.14
+- **C10. `LLVM=1 LLVM_IAS=1` в `build.sh` — no-op** `[B]` риск низкий, подтверждено. **⚠ run29 → откатано в run31 (регрессия)** (убраны из make_args). Makefile 4.14
   эти переменные не обрабатывает (реально используются GNU as/ld 2.27 из GCC 4.9 prebuilt).
   Убрать/задокументировать, чтобы не путать при планировании LTO.
 - **C11. BBR + FQ** `[B]` риск низкий-средний, подтверждено. **✅ run27** (собраны, дефолт cubic; включение runtime). Сейчас только `cubic`, `FQ` выкл.
   Включить `CONFIG_TCP_CONG_ADVANCED=y`, `CONFIG_TCP_CONG_BBR=y`, `CONFIG_NET_SCH_FQ=y`, оставить
   `DEFAULT_TCP_CONG="cubic"`; включать runtime: `sysctl -w net.ipv4.tcp_congestion_control=bbr`,
   `net.core.default_qdisc=fq`. 4.14 — BBRv1.
-- **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. **✅ run29**. List corruption
+- **C12. `CONFIG_BUG_ON_DATA_CORRUPTION=y`** `[B]` риск низкий-средний, подтверждено. **⚠ run29 → откатано в run31 (регрессия)**. List corruption
   → `BUG()` (перезагрузка через watchdog) вместо WARN+продолжение. `DEBUG_LIST=y` уже есть.
 - **C13. `CONFIG_SOFTLOCKUP_DETECTOR=y` + `CONFIG_WQ_WATCHDOG=y` в прод** `[B]` риск низкий,
   подтверждено. **✅ run27**. Сейчас только в diag-сборках; в прод дадут стектрейсы залипаний без diag-пересборки.
-- **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. **✅ run29**. Минимальные накладные,
+- **C14. `CONFIG_SCHED_STACK_END_CHECK=y`** `[B]` риск низкий, подтверждено. **⚠ run29 → откатано в run31 (регрессия)**. Минимальные накладные,
   ловит переполнение стека при `schedule()`.
-- **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. **✅ run29/30** (+ патч 0016: в дереве OPlus из `arch_spin_trylock` выкинут `prfm pstl1strm`, из-за чего LL/SC-ветка 6 инструкций против 7 в LSE — `.org` в alternative.h падал; вернули `prfm` как в upstream). as 2.27 поддерживает,
+- **C15. `CONFIG_ARM64_LSE_ATOMICS=y`** `[B]` риск низкий-средний, идея. **⚠ run29/30 → откатано в run31 (регрессия)** (+ патч 0016: в дереве OPlus из `arch_spin_trylock` выкинут `prfm pstl1strm`, из-за чего LL/SC-ветка 6 инструкций против 7 в LSE — `.org` в alternative.h падал; вернули `prfm` как в upstream). as 2.27 поддерживает,
   A76/A55 имеют ARMv8.1 LSE; заменяет `ldxr/stxr`-циклы на `ldadd/cas`. Проверить стабильность.
 - **C16. pstore/ramoops: узла нет в обычном DTB** `[B]` риск средний, подтверждено.
   Конфиг `PSTORE*` полон, но в 25 FDT из `dtb/recovery_dtbo` нет узла `ramoops` (в diag-драйвере
@@ -338,7 +338,7 @@
   и `_above_th`; в H.41 DT их нет, в лог идут `DSI_ERR not defined`, значения 0; для S6E3HC2 часть
   захардкожена (6500 мкс в `oplus_dc_diming.c:442-446`). Можно добавить дефолты для S6E3HC2 или
   свойства в DTBO; эффект (мерцание/тайминг) — проверить.
-- **D7. Патч 0004: добавить `read_u64` в fallback-обёртки** `[B]` риск низкий, подтверждено. **✅ run29** (патч 0015).
+- **D7. Патч 0004: добавить `read_u64` в fallback-обёртки** `[B]` риск низкий, подтверждено. **⚠ run29 → откатано в run31 (регрессия)** (патч 0015).
   Сейчас обёрнуты `get_property/read_bool/u32/u32_array/string/find_property/count_u32_elems/get_named_gpio`,
   но не `.read_u64` (`dsi_parser.h`). Сейчас `read_u64` используется только для `qcom,mdss-dsi-panel-clockrate`
   (не `oplus,*`), так что влияния нет — задел на будущее.
@@ -464,7 +464,7 @@ ls /proc/touchpanel/
 - **D9 подтверждён**: `max98937_dlkm` не грузится (8 × `Unknown symbol afe_dsm_*`); загружено 25 из 32 модулей.
 - **Гэп (stealth), исправлен в run29**: в `/proc/kallsyms` были видны 89 символов `ksu_*` и 1 `susfs_*`
   (адреса нулевые), т.к. SUSFS-скрытие в `scripts/kallsyms.c` сравнивало имена **точно** со списком
-  `ksu_susfs_prefixes[]` от старой версии KSU. **✅ run29**: патч 0013 добавляет скрытие по префиксам
+  `ksu_susfs_prefixes[]` от старой версии KSU. **⚠ run29 → откатано в run31 (регрессия)**: патч 0013 добавляет скрытие по префиксам
   `ksu_`, `__ksu_`, `susfs_`, `kernelsu`.
 
 Базовые runtime-значения (для планирования, снято на run28):
@@ -478,3 +478,17 @@ ls /proc/touchpanel/
 - GPU: `default_pwrlevel=4`, `min_pwrlevel=4`, `max_pwrlevel=0`, `idle_timer=80`, `force_no_nap=1`, `pmqos_active_latency=44`.
 - sysctl: `kptr_restrict=2`, `perf_event_paranoid=-1` (OOS), `unprivileged_bpf_disabled=0`, `dmesg_restrict=0`.
 - touch: `sec_refresh_switch` 60/90 Гц работает; `sec_enable_fingerprint_mode: touchhold_enable: 0` при инициализации.
+
+---
+
+## 9. Регрессия run29/run30 и откат (27.12.2026)
+
+После прошивки run30 вернулся старый симптом: долгая загрузка, нет обоев, нет
+навигации жестами, adb не поднимается (system_server, вероятно, в цикле падений),
+перезагрузка через некоторое время. Снять логи не удалось (adb недоступен), поэтому
+в run31 откачена вся партия run29/30 (патчи 0012–0016 и 8 конфиг-дельт + `-mtune`),
+ядро приведено к проверенному состоянию run28. Подозреваемые для повторного
+тестирования по одному: `ARM64_LSE_ATOMICS` (+0016), ION pool 64 МиБ (0014),
+`ION_DEFER_FREE_NO_SCHED_IDLE`, отключение memleak-debug, `-mtune=cortex-a76`,
+`SCHED_STACK_END_CHECK`/`BUG_ON_DATA_CORRUPTION`/`SECURITY_DMESG_RESTRICT`,
+патчи 0012 (стабы `afe_dsm`), 0013 (скрытие kallsyms), 0015 (`read_u64`).

@@ -355,10 +355,6 @@ bash scripts/verify-device.sh dist/config-stock.config
    `fs/namespace.c`, `fs/proc/*`, `fs/readdir.c`, `fs/stat.c`, `fs/statfs.c`,
    `fs/super.c`, `kernel/sys.c`, `mm/memory.c`, `security/selinux/avc.c`,
    `block/ioprio.c`, а также скрытие KSU/SUSFS-символов в `scripts/kallsyms.c`.
-   Дополнительно `0013` расширяет скрытие в `scripts/kallsyms.c`: порт SUSFS
-   скрывал символы только по точному списку имён от старой версии KSU, поэтому
-   в `/proc/kallsyms` оставались видны `ksu_*`/`susfs_*` SukiSU 30201 — теперь
-   скрываются по префиксам `ksu_`, `__ksu_`, `susfs_`, `kernelsu`.
 3. Применяет `patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch` **вместо** `0002` —
    ручные хуки в редакции для `CONFIG_KSU_SUSFS`:
    - `fs/exec.c` — `ksu_handle_execveat` + `ksu_handle_post_execveat_sucompat`
@@ -462,12 +458,14 @@ readback возвращает старые значения и на старте
   `MODULE_SIG_FORCE=n`, `KSU*`/`SUSFS*`, `DEBUG_INFO=n` (быстрее сборка),
   `SOFTLOCKUP_DETECTOR=y` + `WQ_WATCHDOG=y` (стектрейсы залипаний в продовом dmesg),
   `TCP_CONG_ADVANCED=y` + `TCP_CONG_BBR=y` + `NET_SCH_FQ=y` (BBR/FQ доступны,
-  по умолчанию остаётся cubic), `ION_DEFER_FREE_NO_SCHED_IDLE=y`,
-  `DUMP_TASKS_MEM=n`/`KMALLOC_DEBUG=n`/`VMALLOC_DEBUG=n` (без memleak-debug учёта
-  в горячих путях), `SCHED_STACK_END_CHECK=y`, `BUG_ON_DATA_CORRUPTION=y`,
-  `SECURITY_DMESG_RESTRICT=y`, `ARM64_LSE_ATOMICS=y`. Сборка идёт с
-  `KCFLAGS="-mtune=cortex-a76"` (big-ядра Kryo 485; только планировщик
-  инструкций, без новых ISA-фич — little-ядра A55 не затронуты).
+  по умолчанию остаётся cubic).
+  **Откат run29/run30:** партия оптимизаций run29/30 (LSE-атомики, ION pool 64 МиБ,
+  `ION_DEFER_FREE_NO_SCHED_IDLE`, отключение memleak-debug, `SCHED_STACK_END_CHECK`,
+  `BUG_ON_DATA_CORRUPTION`, `SECURITY_DMESG_RESTRICT`, `-mtune=cortex-a76`, патчи
+  0012–0016) дала на устройстве регрессию, повторяющую старый симптом (долгая
+  загрузка, нет обоев/жестов, adb не поднимается, перезагрузка). Логов снять не
+  удалось (adb недоступен), поэтому в run31 всё откачено к проверенному состоянию
+  run28; возвращать будем малыми партиями с проверкой после каждой.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -511,11 +509,6 @@ patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (пер�
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
 patches/4.14/0010-oos12.1-h41-touch-charge-detect-compat.patch # алиас charge_detect_support → charger_pump_support (vendor-тач, все этапы)
 patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch       # SUSFS-ветка sucompat.c: pr_info на каждый exec → pr_debug_ratelimited, этапы 2/3
-patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_* для audio_max98937.ko (все этапы)
-patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
-patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # ION pool: пол 200→64 МиБ, bootup 400→128 МиБ (все этапы)
-patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
-patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возврат prfm в arch_spin_trylock: длины LL/SC и LSE веток для ARM64_LSE_ATOMICS (все этапы)
 dist/                                     # артефакты (в .gitignore)
 ```
 
