@@ -492,3 +492,9 @@ ls /proc/touchpanel/
 `ION_DEFER_FREE_NO_SCHED_IDLE`, отключение memleak-debug, `-mtune=cortex-a76`,
 `SCHED_STACK_END_CHECK`/`BUG_ON_DATA_CORRUPTION`/`SECURITY_DMESG_RESTRICT`,
 патчи 0012 (стабы `afe_dsm`), 0013 (скрытие kallsyms), 0015 (`read_u64`).
+
+Ход возврата: run31 = откат к run28 (работает); **run32 = партия A**: только
+патчи 0012/0013/0015 (без конфига и кодогена). Далее по одной партии за сборку:
+B — память (memleak-debug off, `ION_DEFER_FREE_NO_SCHED_IDLE`, ION pool 64 МиБ),
+C — `ARM64_LSE_ATOMICS` (+0016), D — `SCHED_STACK_END_CHECK` + `BUG_ON_DATA_CORRUPTION`
++ `SECURITY_DMESG_RESTRICT`, E — `-mtune=cortex-a76`.

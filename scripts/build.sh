@@ -222,6 +222,14 @@ apply_sukisu() {
     if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0008-oos12.1-susfs-v2.4.0.patch" ); then
       die "SUSFS v2.4.0 patch failed on $KERNEL_SHA"
     fi
+    # The SUSFS 4.14 port hides KSU/SUSFS symbols from kallsyms by exact name
+    # match against a list built for an older KernelSU; SukiSU 30201 exports
+    # additional ksu_*/susfs_* symbols that stay visible in /proc/kallsyms.
+    # Extend the hide to the ksu_/__ksu_/susfs_/kernelsu prefixes.
+    log "Applying SUSFS kallsyms prefix-hide patch (0013)"
+    if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch" ); then
+      die "SUSFS kallsyms prefix-hide patch failed on $KERNEL_SHA"
+    fi
     log "Applying OOS 12.1 SUSFS-mode KSU manual hooks patch (0009)"
     if ! ( cd "$KERNEL_SRC" && patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch" ); then
       die "SUSFS-mode KSU manual hooks patch failed on $KERNEL_SHA"
@@ -327,6 +335,33 @@ apply_build_fixes() {
         die "ion freelist drain fix failed on $KERNEL_SHA"
       fi
       warn "ion freelist drain fix did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
+  # H.41 audio_max98937.ko imports 8 afe_dsm_* helpers that stock audio_q6.ko
+  # does not export, so modprobe fails with "Unknown symbol afe_dsm_*". The
+  # OP7Pro uses tfa9894, so export no-op stubs to let the module load cleanly.
+  log "Applying H.41 afe_dsm_* compatibility stubs patch (0012)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "afe_dsm compatibility stubs patch failed on $KERNEL_SHA"
+      fi
+      warn "afe_dsm compatibility stubs patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
+  # Patch 0004 wrapped get_property/read_bool/read_u32/u32_array/string in the
+  # dsi_parser utils for the legacy "oppo," DT prefix, but left read_u64 as the
+  # raw of_property_read_u64. Add the same fallback for symmetry (no current
+  # caller uses read_u64 with an oplus,* property).
+  log "Applying dsi_parser read_u64 oppo fallback patch (0015)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "dsi read_u64 oppo fallback patch failed on $KERNEL_SHA"
+      fi
+      warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
   # GNU patch refuses to patch through the kernel symlink

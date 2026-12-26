@@ -1,0 +1,61 @@
+--- a/drivers/misc/oos12_h41_compat.c
++++ b/drivers/misc/oos12_h41_compat.c
+@@ -89,3 +89,58 @@
+ 	oplus_switch_fulldump(on);
+ }
+ EXPORT_SYMBOL(oppo_switch_fulldump);
++
++/*
++ * H.41 audio_max98937 module (OP7Pro uses tfa9894 instead, but modprobe still
++ * loads audio_max98937.ko) imports the AFE DSM helpers exported by q6afe.c in
++ * the vendor audio tree; the stock audio_q6.ko does not provide them, so the
++ * module fails with "Unknown symbol afe_dsm_*". Export no-op stubs so it loads
++ * cleanly; any real call fails gracefully with -ENODEV.
++ */
++int afe_dsm_get_calib(uint8_t *payload)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_get_calib);
++
++int afe_dsm_post_calib(uint8_t *payload)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_post_calib);
++
++int afe_dsm_pre_calib(uint8_t *payload)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_pre_calib);
++
++int afe_dsm_ramp_dn_cfg(uint8_t *payload, uint32_t delay_in_ms)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_ramp_dn_cfg);
++
++int afe_dsm_rx_get_params(uint8_t *payload, int size)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_rx_get_params);
++
++int afe_dsm_rx_set_params(uint8_t *payload, int size)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_rx_set_params);
++
++int afe_dsm_set_calib(uint8_t *payload)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_set_calib);
++
++int afe_dsm_set_status(uint8_t *payload)
++{
++	return -ENODEV;
++}
++EXPORT_SYMBOL(afe_dsm_set_status);

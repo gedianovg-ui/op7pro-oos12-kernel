@@ -355,6 +355,10 @@ bash scripts/verify-device.sh dist/config-stock.config
    `fs/namespace.c`, `fs/proc/*`, `fs/readdir.c`, `fs/stat.c`, `fs/statfs.c`,
    `fs/super.c`, `kernel/sys.c`, `mm/memory.c`, `security/selinux/avc.c`,
    `block/ioprio.c`, а также скрытие KSU/SUSFS-символов в `scripts/kallsyms.c`.
+   Дополнительно `0013` расширяет скрытие в `scripts/kallsyms.c`: порт SUSFS
+   скрывал символы только по точному списку имён от старой версии KSU, поэтому
+   в `/proc/kallsyms` оставались видны `ksu_*`/`susfs_*` SukiSU 30201 — теперь
+   скрываются по префиксам `ksu_`, `__ksu_`, `susfs_`, `kernelsu`.
 3. Применяет `patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch` **вместо** `0002` —
    ручные хуки в редакции для `CONFIG_KSU_SUSFS`:
    - `fs/exec.c` — `ksu_handle_execveat` + `ksu_handle_post_execveat_sucompat`
@@ -466,6 +470,9 @@ readback возвращает старые значения и на старте
   загрузка, нет обоев/жестов, adb не поднимается, перезагрузка). Логов снять не
   удалось (adb недоступен), поэтому в run31 всё откачено к проверенному состоянию
   run28; возвращать будем малыми партиями с проверкой после каждой.
+  **run32 = партия A:** возвращены только инертные патчи `0012` (стабы `afe_dsm_*`),
+  `0013` (скрытие kallsyms по префиксам) и `0015` (`read_u64`) — без изменений
+  конфига и кодогенерации.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -509,6 +516,9 @@ patches/4.14/0008-oos12.1-susfs-v2.4.0.patch             # SUSFS v2.4.0 (пер�
 patches/4.14/0009-oos12.1-susfs-ksu-hooks.patch          # ручные хуки KSU для CONFIG_KSU_SUSFS (вместо 0002), этап 3
 patches/4.14/0010-oos12.1-h41-touch-charge-detect-compat.patch # алиас charge_detect_support → charger_pump_support (vendor-тач, все этапы)
 patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch       # SUSFS-ветка sucompat.c: pr_info на каждый exec → pr_debug_ratelimited, этапы 2/3
+patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_* для audio_max98937.ko (все этапы)
+patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
+patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
 dist/                                     # артефакты (в .gitignore)
 ```
 
