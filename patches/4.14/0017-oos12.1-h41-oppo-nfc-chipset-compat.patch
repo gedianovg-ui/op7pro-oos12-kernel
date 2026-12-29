@@ -1,0 +1,11 @@
+--- a/drivers/nfc/oplus_nfc/oplus_nfc.c
++++ b/drivers/nfc/oplus_nfc/oplus_nfc.c
+@@ -165,6 +165,8 @@
+ 
+ static const struct of_device_id onc[] = {
+ 	{.compatible = "oplus-nfc-chipset", },
++	/* OOS 12.1 (H.41) DTB ships the node as "oppo-nfc-chipset" */
++	{.compatible = "oppo-nfc-chipset", },
+ 	{},
+ };
+ 

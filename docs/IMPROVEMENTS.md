@@ -493,8 +493,37 @@ ls /proc/touchpanel/
 `SCHED_STACK_END_CHECK`/`BUG_ON_DATA_CORRUPTION`/`SECURITY_DMESG_RESTRICT`,
 патчи 0012 (стабы `afe_dsm`), 0013 (скрытие kallsyms), 0015 (`read_u64`).
 
-Ход возврата: run31 = откат к run28 (работает); **run32 = партия A**: только
+Ход возврата: run31 = откат к run28 (работает); **run32/run33 = партия A**: только
 патчи 0012/0013/0015 (без конфига и кодогена). Далее по одной партии за сборку:
 B — память (memleak-debug off, `ION_DEFER_FREE_NO_SCHED_IDLE`, ION pool 64 МиБ),
 C — `ARM64_LSE_ATOMICS` (+0016), D — `SCHED_STACK_END_CHECK` + `BUG_ON_DATA_CORRUPTION`
 + `SECURITY_DMESG_RESTRICT`, E — `-mtune=cortex-a76`.
+
+### 9.1. Результат run33 (партия A) — 29.12.2026
+Прошито, проверено по adb: `4.14.180-perf+ #1 SMP PREEMPT Tue Dec 29 15:05:54 UTC
+2026`; `/proc/modules` — 26 модулей, `max98937_dlkm` `Live`; в dmesg 0 строк
+`Unknown symbol` / `disagrees about version` / `Loading of unsigned module is
+rejected` (0012); в `/proc/kallsyms` под root 0 записей `ksu_`/`__ksu_`/`susfs_`/
+`kernelsu` (0013); MemAvailable ~4.1 ГиБ; `sys.boot_completed=1`. Регрессии нет.
+
+### 9.2. Найденный попутно баг NFC (не связан с партиями) — 29.12.2026
+`com.android.nfc` в вечном crash-loop (`NoSuchElementException`, `Could not find
+'android.hardware.nfc@1.2::INfc/default'`), в run28 ровно то же — баг старый.
+I2C-устройство 4-0028 (`pn5xx@28`, compatible `nxp,pn544`) без драйвера,
+`/dev/pn553` нет. Причина: `pn544_probe` → `CHECK_NFC_CHIP(PN557)` →
+`is_support_chip()` из `drivers/nfc/oplus_nfc/oplus_nfc.c` требует, чтобы
+`oplus_nfc` спрогался по compatible `oplus-nfc-chipset`, а DTB H.41 содержит узел
+`nfc_chipset` с compatible **`oppo-nfc-chipset`** и свойствами `chipset-18821 =
+"NQ330"` (`/proc/oplusVersion/prjName` = 18821). Драйвер не матчится → флаг
+`support_nfc=false` → `probe` возвращает `-ENOMEM` (без defer) → HAL не поднимается.
+Фикс: патч `0017` — добавить `{.compatible = "oppo-nfc-chipset"}` в `onc[]`.
+
+### 9.3. run34 = партия B (память) + фикс NFC
+- `0014`: `MIN_ION_POOL_PAGES` 51200→16384 (200→64 МиБ), `MIN_ION_POOL_PAGES_BOOTUP`
+  102400→32768 (400→128 МиБ на фазу bootup).
+- конфиг: `ION_DEFER_FREE_NO_SCHED_IDLE=y`; `DUMP_TASKS_MEM=n`, `KMALLOC_DEBUG=n`,
+  `VMALLOC_DEBUG=n` (отладочная memleak-бухгалтерия OPlus).
+- `0017`: алиас `oppo-nfc-chipset` (фикс NFC, см. 9.2).
+- Ожидаемая проверка на устройстве: `IonTotalCache` ~64–70 МиБ вместо ~197 МиБ,
+  MemAvailable выше, запуск камеры без деградации; `/dev/pn553` есть, `com.android.nfc`
+  не падает, `service list | grep nfc` показывает `android.hardware.nfc@1.2::INfc`.

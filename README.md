@@ -462,7 +462,9 @@ readback возвращает старые значения и на старте
   `MODULE_SIG_FORCE=n`, `KSU*`/`SUSFS*`, `DEBUG_INFO=n` (быстрее сборка),
   `SOFTLOCKUP_DETECTOR=y` + `WQ_WATCHDOG=y` (стектрейсы залипаний в продовом dmesg),
   `TCP_CONG_ADVANCED=y` + `TCP_CONG_BBR=y` + `NET_SCH_FQ=y` (BBR/FQ доступны,
-  по умолчанию остаётся cubic).
+  по умолчанию остаётся cubic), `ION_DEFER_FREE_NO_SCHED_IDLE=y`,
+  `DUMP_TASKS_MEM=n` + `KMALLOC_DEBUG=n` + `VMALLOC_DEBUG=n` (убрана отладочная
+  memleak-бухгалтерия OPlus из горячих путей ION/kmalloc/vmalloc).
   **Откат run29/run30:** партия оптимизаций run29/30 (LSE-атомики, ION pool 64 МиБ,
   `ION_DEFER_FREE_NO_SCHED_IDLE`, отключение memleak-debug, `SCHED_STACK_END_CHECK`,
   `BUG_ON_DATA_CORRUPTION`, `SECURITY_DMESG_RESTRICT`, `-mtune=cortex-a76`, патчи
@@ -470,9 +472,14 @@ readback возвращает старые значения и на старте
   загрузка, нет обоев/жестов, adb не поднимается, перезагрузка). Логов снять не
   удалось (adb недоступен), поэтому в run31 всё откачено к проверенному состоянию
   run28; возвращать будем малыми партиями с проверкой после каждой.
-  **run32 = партия A:** возвращены только инертные патчи `0012` (стабы `afe_dsm_*`),
-  `0013` (скрытие kallsyms по префиксам) и `0015` (`read_u64`) — без изменений
-  конфига и кодогенерации.
+  **run32/run33 = партия A:** возвращены только инертные патчи `0012` (стабы
+  `afe_dsm_*`), `0013` (скрытие kallsyms по префиксам) и `0015` (`read_u64`) — без
+  изменений конфига и кодогенерации; проверено на устройстве (26 модулей,
+  `max98937_dlkm` грузится, `ksu_*`/`susfs_*` в kallsyms скрыты).
+  **run34 = партия B:** память (`0014`: пол ION-пула 200→64 МиБ, bootup 400→128 МиБ;
+  `ION_DEFER_FREE_NO_SCHED_IDLE=y`; `DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`)
+  + `0017` (алиас `oppo-nfc-chipset` для DT H.41 — чинит вечный `probe -ENOMEM`
+  драйвера `pn553` и crash-loop `com.android.nfc`).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -518,7 +525,9 @@ patches/4.14/0010-oos12.1-h41-touch-charge-detect-compat.patch # алиас char
 patches/4.14/0011-sukisu-quiet-susfs-exec-log.patch       # SUSFS-ветка sucompat.c: pr_info на каждый exec → pr_debug_ratelimited, этапы 2/3
 patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_* для audio_max98937.ko (все этапы)
 patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
+patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # пол ION system heap 200→64 МиБ, bootup 400→128 МиБ (все этапы)
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
+patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы
 dist/                                     # артефакты (в .gitignore)
 ```
 

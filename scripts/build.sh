@@ -364,6 +364,36 @@ apply_build_fixes() {
       warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # ION system heap pins at least 200 MB in its page pools and pre-fills up to
+  # 800 MB at boot (MIN_ION_POOL_PAGES / MIN_ION_POOL_PAGES_BOOTUP). Lower the
+  # floor to 64 MB and the bootup target to 128 MB per pool phase to give the
+  # ~200 MB back to apps/page cache; camera latency is checked on device.
+  log "Applying ION pool floor reduction patch (0014: 200->64 MB floor, 400->128 MB bootup)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "ION pool floor reduction patch failed on $KERNEL_SHA"
+      fi
+      warn "ION pool floor reduction patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
+  # The OOS 12.1 (H.41) DTB describes the NFC chipset node as
+  # "oppo-nfc-chipset" (node nfc_chipset, properties chipset-18821 = "NQ330"),
+  # while this H.40 source drop matches only "oplus-nfc-chipset". Without the
+  # alias oplus_nfc never probes, is_support_chip() returns false, pn553 probe
+  # fails with -ENOMEM (no /dev/pn553) and com.android.nfc crash-loops because
+  # android.hardware.nfc@1.2::INfc/default is never registered.
+  log "Applying H.41 oppo-nfc-chipset DT compat patch (0017)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "H.41 oppo-nfc-chipset compat patch failed on $KERNEL_SHA"
+      fi
+      warn "H.41 oppo-nfc-chipset compat patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.
@@ -450,7 +480,9 @@ apply_production_config() {
       -e SOFTLOCKUP_DETECTOR -e WQ_WATCHDOG \
       -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC \
       -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
-      -e TCP_CONG_BBR -e NET_SCH_FQ
+      -e TCP_CONG_BBR -e NET_SCH_FQ \
+      -e ION_DEFER_FREE_NO_SCHED_IDLE \
+      -d DUMP_TASKS_MEM -d KMALLOC_DEBUG -d VMALLOC_DEBUG
   )
 }
 
@@ -465,6 +497,9 @@ apply_production_config() {
 #   WQ_WATCHDOG          workqueue stall traces in production dmesg
 #   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
 #   DEFAULT_CUBIC        written by the DEFAULT_TCP_CONG choice once TCP_CONG_ADVANCED=y
+#   ION_DEFER_FREE_NO_SCHED_IDLE  ion deferred-free thread not forced to SCHED_IDLE
+#   DUMP_TASKS_MEM / KMALLOC_DEBUG / VMALLOC_DEBUG  off: drop OPlus memleak-debug
+#                        accounting from ION/kmalloc/vmalloc hot paths
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -479,6 +514,10 @@ PRODUCTION_CONFIG_DELTAS=(
   TCP_CONG_BBR
   NET_SCH_FQ
   DEFAULT_CUBIC
+  ION_DEFER_FREE_NO_SCHED_IDLE
+  DUMP_TASKS_MEM
+  KMALLOC_DEBUG
+  VMALLOC_DEBUG
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
@@ -769,7 +808,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, DUMP_TASKS_MEM=n, KMALLOC_DEBUG=n, VMALLOC_DEBUG=n" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
