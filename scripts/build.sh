@@ -378,22 +378,15 @@ apply_build_fixes() {
       warn "ION pool floor reduction patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
-  # The OOS 12.1 (H.41) DTB describes the NFC chipset node as
-  # "oppo-nfc-chipset" (node nfc_chipset, properties chipset-18821 = "NQ330"),
-  # while this H.40 source drop matches only "oplus-nfc-chipset". Without the
-  # alias oplus_nfc never probes, is_support_chip() returns false, pn553 probe
-  # fails with -ENOMEM (no /dev/pn553) and com.android.nfc crash-loops because
-  # android.hardware.nfc@1.2::INfc/default is never registered.
-  log "Applying H.41 oppo-nfc-chipset DT compat patch (0017)"
-  (
-    cd "$KERNEL_SRC"
-    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch"; then
-      if [ "$strict" = 1 ]; then
-        die "H.41 oppo-nfc-chipset compat patch failed on $KERNEL_SHA"
-      fi
-      warn "H.41 oppo-nfc-chipset compat patch did not apply cleanly on $KERNEL_SHA (continuing)"
-    fi
-  )
+  # Patch 0017 (H.41 "oppo-nfc-chipset" DT compat for drivers/nfc/oplus_nfc)
+  # is kept in patches/4.14/ but NOT applied: with it oplus_nfc probes,
+  # pn553 binds and /dev/pn553 appears, android.hardware.nfc@1.2::INfc/default
+  # gets registered, and then system_server stops progressing right after
+  # WifiService during startOtherServices (bootanim never exits; ~16 s later
+  # phoenix runs /system/bin/reboot -> bootloop). Without 0017 the NFC HAL
+  # never registers and com.android.nfc crash-loops in its own process
+  # (pre-existing behaviour of run28/31/33) while the system boots fine.
+  # Re-enable only after the NFC HAL/driver hang is understood.
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

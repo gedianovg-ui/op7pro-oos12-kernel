@@ -527,3 +527,36 @@ I2C-устройство 4-0028 (`pn5xx@28`, compatible `nxp,pn544`) без др
 - Ожидаемая проверка на устройстве: `IonTotalCache` ~64–70 МиБ вместо ~197 МиБ,
   MemAvailable выше, запуск камеры без деградации; `/dev/pn553` есть, `com.android.nfc`
   не падает, `service list | grep nfc` показывает `android.hardware.nfc@1.2::INfc`.
+
+### 9.4. run34/run35 бутлуп: диагностика через diag-драйвер — 29.12.2026
+run34 (партия B: 0014 + `ION_DEFER_FREE_NO_SCHED_IDLE=y` + memleak-debug off +
+0017 NFC) дал бутлуп. Собрана diag-копия run35 (`diag_dump=1`, тот же код):
+`/data/local/tmp/oos_kmsg_0/1.txt` + `_prev_0/1.txt` (по ~33 с на загрузку) и
+`oos_diag_info.txt`. Что видно в логах:
+- **Паники/oops ядра нет** (ramoops-снапшот пуст, kmsg без исключений): ядро и
+  `init`/zygote/system_server живы, `bootanim` стартует.
+- PHOENIX-стадии доходят до `ANDROID_PMS_READY`, после чего **система
+  останавливается**: `AMS_READY`/`SYSTEMSERVER_READY`/`BOOT_COMPLETED` не
+  наступают; `bootanim` не завершается (в норме 22.6 с, здесь жив до 26.4 с).
+- В dropbox `system_server_wtf` от 19:10:51: system_server внутри
+  `startOtherServices` → `WifiService` → OPlus WifiInjector (WTF «Manager
+  wrapper not available: wifi», доброкачественный шум), затем тишина.
+- Ровно через ~16.5 с после `PMS_READY` (26.0–26.3 с после старта bootanim,
+  детерминированно в обеих загрузках) `init` получает
+  `sys.powerctl='reboot,shell' from pid ... (reboot)`. Это **phoenix**:
+  `libphoenix_native.so` содержит `phx_try_to_recovery` /
+  `phx_is_bootup_critical_service` (список критичных сервисов: zygote,
+  surfaceflinger, servicemanager, netd, graphics.allocator/composer и т.п.) и
+  запускает `/system/bin/reboot`. Т.е. userspace-watchdog фиксирует зависание
+  загрузки и перезагружает устройство → бутлуп.
+- Критичные сервисы (zygote, surfaceflinger, netd, composer, allocator) в
+  окне лога не падали; вероятная точка зависания — старт `NfcService` сразу
+  после Wifi-сервисов: с патчем 0017 впервые появляется рабочий
+  `INfc/default` + `/dev/pn553`, и system_server/приложение NFC уходит в
+  вызов HAL, который не отвечает (драйвер pn553/HAL на H.41). В run28/31/33
+  без 0017 HAL не регистрируется, `com.android.nfc` падает в своём процессе, а
+  система грузится.
+- **Решение:** временно убрать 0017 из сборки (патч остаётся в `patches/4.14/`,
+  в `build.sh` отключён с комментарием); **run36 = только память** (0014 +
+  4 конфиг-дельты). Если run36 загрузится — партия B принята, а виновник
+  бутлупа — 0017; если снова бутлуп — делим память (0014 отдельно от конфига).

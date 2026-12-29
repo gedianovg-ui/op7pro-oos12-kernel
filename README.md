@@ -479,7 +479,11 @@ readback возвращает старые значения и на старте
   **run34 = партия B:** память (`0014`: пол ION-пула 200→64 МиБ, bootup 400→128 МиБ;
   `ION_DEFER_FREE_NO_SCHED_IDLE=y`; `DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`)
   + `0017` (алиас `oppo-nfc-chipset` для DT H.41 — чинит вечный `probe -ENOMEM`
-  драйвера `pn553` и crash-loop `com.android.nfc`).
+  драйвера `pn553` и crash-loop `com.android.nfc`). run34/run35 (diag) дали
+  бутлуп: system_server зависает после `PMS_READY`/Wifi-сервисов, `bootanim`
+  не завершается, через ~16.5 с phoenix запускает `/system/bin/reboot`.
+  `0017` временно **отключён** в `build.sh` (патч оставлен в `patches/4.14/`);
+  **run36 = партия B без 0017** (проверка памяти).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -527,7 +531,7 @@ patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_
 patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
 patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # пол ION system heap 200→64 МиБ, bootup 400→128 МиБ (все этапы)
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
-patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы
+patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы — ВРЕМЕННО ОТКЛЮЧЁН в build.sh (бутлуп: см. §9.4)
 dist/                                     # артефакты (в .gitignore)
 ```
 
