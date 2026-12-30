@@ -812,3 +812,15 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
 `fib_rules.c`; dry-run `--fuzz=0` OK. Отложено в часть 4+: `af_packet.c`
 (добрать `net/packet/internal.h` + `skb_setup_tx_timestamp`),
 `ipv6_sockglue.c` (широкий набор ipv6-файлов), `sctp/*` (доп. файлы).
+
+### 11.4. Бэкпорт stable — часть 4 (патч 0021: AF_PACKET + зависимости)
+5 файлов, 17.7 КБ; dry-run `--fuzz=0` на дереве OPlus — OK:
+- `net/packet/af_packet.c` — 49 ханков (4.14.258 `bitmap_free` уже в OPlus —
+  пропущен), `net/packet/internal.h` (`packet_sock_flag*`, `PACKET_SOCK_*`,
+  `atomic_long_t mapped`), `net/packet/diag.c`;
+- `include/linux/netdevice.h` — `struct packet_type.af_packet_net`
+  (4.14.264-265, один ханк);
+- `include/net/sock.h` — `_sock_tx_timestamp()` / `skb_setup_tx_timestamp()`
+  (4.14.275-276, один ханк).
+Осталось: `ipv6_sockglue.c` (+`include/linux/ipv6.h`, `include/net/ipv6.h`,
+все вызывающие `ip6_dst_lookup_flow`: `net/ipv6/{af_inet6,datagram,inet6_connection_sock,ip6_output,raw,syncookies,tcp_ipv6}.c`, `net/dccp/ipv6.c`, `net/l2tp/l2tp_ip6.c`, `net/sctp/ipv6.c`; `anycast.c`+`addrconf.h` для `__ipv6_sock_ac_close`), и `sctp` (`socket.c`, `endpointola.c`, `sctp_diag.c`).

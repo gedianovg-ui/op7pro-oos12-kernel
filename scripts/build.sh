@@ -471,6 +471,22 @@ apply_build_fixes() {
       warn "stable backport part 3 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 4 from stable 4.14.180 -> 4.14.336 (AF_PACKET + its deps):
+  #   net/packet/af_packet.c (49 hunks; 4.14.258 bitmap_free hunk already in
+  #     the OPlus tree, skipped) + net/packet/internal.h (packet_sock_flag*,
+  #     PACKET_SOCK_*, atomic_long_t mapped) + net/packet/diag.c
+  #   include/linux/netdevice.h: struct packet_type.af_packet_net (4.14.264)
+  #   include/net/sock.h: skb_setup_tx_timestamp()/_sock_tx_timestamp (4.14.275)
+  log "Applying stable 4.14.180->336 backport part 4 (0021: af_packet + deps)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0021-stable-4.14.180-336-backport-part4-af-packet.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 4 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 4 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.
