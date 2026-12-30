@@ -492,7 +492,9 @@ readback возвращает старые значения и на старте
   **run39 = база run38 + 0014 + 0017** — загрузился, NFC работает (`/dev/pn553`,
   `NQ330`, `com.android.nfc` живой, load average 0.56), `IonTotalCache` ~157 МиБ.
   **run40 = партия C:** `ARM64_LSE_ATOMICS=y` + патч `0016` (prfm в
-  `arch_spin_trylock`), остальное как в run39.
+  `arch_spin_trylock`), остальное как в run39 — загрузился, `IonTotalCache`
+  ~69 МиБ, NFC работает. **run41 = партия D:** `SCHED_STACK_END_CHECK=y` +
+  `BUG_ON_DATA_CORRUPTION=y` + `SECURITY_DMESG_RESTRICT=y`.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
