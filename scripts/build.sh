@@ -367,8 +367,10 @@ apply_build_fixes() {
   # Patch 0014 (ION system heap pool floor 200->64 MB, bootup 400->128 MB) is
   # kept in patches/4.14/ but NOT applied: run36 (batch B without 0017) gave the
   # same boot hang as run34/35, so the culprit is in the memory batch. To split
-  # it, run37 keeps only the config deltas (ION_DEFER_FREE_NO_SCHED_IDLE=y,
-  # DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n) and drops 0014.
+  # it, run37 kept only the config deltas (ION_DEFER_FREE_NO_SCHED_IDLE=y,
+  # DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n) and dropped 0014 — and still
+  # bootlooped. run38 keeps only ION_DEFER_FREE_NO_SCHED_IDLE=y (memleak-debug
+  # back to stock =y) to split the two config groups.
   # Patch 0017 (H.41 "oppo-nfc-chipset" DT compat for drivers/nfc/oplus_nfc)
   # is kept in patches/4.14/ but NOT applied while the boot-hang bisect runs.
   # run34/35 hung with 0017 + memory batch; run36 (memory batch without 0017)
@@ -462,8 +464,7 @@ apply_production_config() {
       -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC \
       -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
       -e TCP_CONG_BBR -e NET_SCH_FQ \
-      -e ION_DEFER_FREE_NO_SCHED_IDLE \
-      -d DUMP_TASKS_MEM -d KMALLOC_DEBUG -d VMALLOC_DEBUG
+      -e ION_DEFER_FREE_NO_SCHED_IDLE
   )
 }
 
@@ -479,8 +480,8 @@ apply_production_config() {
 #   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
 #   DEFAULT_CUBIC        written by the DEFAULT_TCP_CONG choice once TCP_CONG_ADVANCED=y
 #   ION_DEFER_FREE_NO_SCHED_IDLE  ion deferred-free thread not forced to SCHED_IDLE
-#   DUMP_TASKS_MEM / KMALLOC_DEBUG / VMALLOC_DEBUG  off: drop OPlus memleak-debug
-#                        accounting from ION/kmalloc/vmalloc hot paths
+#   (run37 bootlooped with ION_DEFER_FREE + memleak-debug off; run38 keeps only
+#    ION_DEFER_FREE to split the two; memleak-debug off is dropped for now)
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -496,9 +497,6 @@ PRODUCTION_CONFIG_DELTAS=(
   NET_SCH_FQ
   DEFAULT_CUBIC
   ION_DEFER_FREE_NO_SCHED_IDLE
-  DUMP_TASKS_MEM
-  KMALLOC_DEBUG
-  VMALLOC_DEBUG
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
@@ -789,7 +787,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, DUMP_TASKS_MEM=n, KMALLOC_DEBUG=n, VMALLOC_DEBUG=n" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)

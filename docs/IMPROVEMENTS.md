@@ -573,3 +573,15 @@ run36 (0014 + `ION_DEFER_FREE_NO_SCHED_IDLE=y` + memleak-debug off, без 0017)
   приняты; 0014 можно потом попробовать в более мягком варианте;
 - если run37 снова бутлуп → виновник в конфиг-дельтах, делим дальше
   (`ION_DEFER_FREE_NO_SCHED_IDLE` vs отключение memleak-debug).
+
+### 9.6. run37 (только конфиг-дельты) — бутлуп; бисекция конфига
+run37 (без 0014 и 0017; `ION_DEFER_FREE_NO_SCHED_IDLE=y`, `DUMP_TASKS_MEM=n`,
+`KMALLOC_DEBUG=n`, `VMALLOC_DEBUG=n`) дал **тот же бутлуп** → виновник в
+конфиг-дельтах (4 символа). Дальше делим: **run38 = только
+`ION_DEFER_FREE_NO_SCHED_IDLE=y`**, memleak-debug возвращён в стоковое `=y`
+(0014 и 0017 по-прежнему отключены):
+- если run38 загрузится → виновник — отключение memleak-debug
+  (`DUMP_TASKS_MEM`/`KMALLOC_DEBUG`/`VMALLOC_DEBUG`), `ION_DEFER_FREE` принят;
+- если run38 снова бутлуп → виновник — `ION_DEFER_FREE_NO_SCHED_IDLE`,
+  отключаем и его (конфиг возвращается к рабочему run33), затем переходим к
+  партиям C/D/E.
