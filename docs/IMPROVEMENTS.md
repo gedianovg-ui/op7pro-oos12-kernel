@@ -623,3 +623,15 @@ kallsyms скрыт, `CONFIG_ARM64_LSE_ATOMICS=y` в `/proc/config.gz`, dmesg 0
 `schedule()`), `BUG_ON_DATA_CORRUPTION=y` (порча связных списков → BUG, при
 `DEBUG_LIST=y`), `SECURITY_DMESG_RESTRICT=y` (чтение kmsg без CAP_SYSLOG
 запрещено; root/su по-прежнему читает). Остальное — как в run40.
+
+### 9.10. run41 загрузился (партия D принята); run42 = партия E (-mtune)
+run41 (`SCHED_STACK_END_CHECK=y`, `BUG_ON_DATA_CORRUPTION=y`,
+`SECURITY_DMESG_RESTRICT=y`) загрузился и проверен: `4.14.180-perf+ #1 SMP
+PREEMPT Wed Dec 30 15:45:13 UTC 2026`, `boot_completed=1`, 26 модулей,
+`max98937_dlkm` Live, kallsyms скрыт, dmesg (под root) 0 ошибок/`Oops`/`BUG`,
+`dmesg_restrict=1` — `adb shell dmesg` без root → `Operation not permitted`,
+под `su` читается; NFC (`/dev/pn553`, `NQ330`, `com.android.nfc` жив);
+`MemAvailable` 4.32 ГиБ, `IonTotalCache` ~63 МиБ.
+**run42 = партия E:** `KCFLAGS="-mtune=cortex-a76"` в `make_args` (тюнинг
+планирования инструкций под Kryo 485 big cores / Cortex-A76; новых ISA-фич не
+добавляет, A55-кластер не затрагивает). Конфиг и патчи — как в run41.

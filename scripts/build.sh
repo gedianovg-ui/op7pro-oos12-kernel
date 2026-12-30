@@ -527,6 +527,8 @@ apply_production_config() {
 #   SCHED_STACK_END_CHECK  stack overrun check on schedule()
 #   BUG_ON_DATA_CORRUPTION  list corruption -> BUG (DEBUG_LIST already on)
 #   SECURITY_DMESG_RESTRICT  unprivileged kernel log read requires CAP_SYSLOG
+#   (KCFLAGS=-mtune=cortex-a76 is not a Kconfig delta: codegen tuning for the
+#    Kryo 485 big cores / Cortex-A76, scheduling only, no new ISA features)
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -731,6 +733,7 @@ build_kernel() {
     CROSS_COMPILE_ARM32=arm-linux-gnueabi-
     LLVM=1
     LLVM_IAS=1
+    KCFLAGS="-mtune=cortex-a76"
     O=out
     CC="$kernel_cc"
   )
@@ -836,7 +839,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, ARM64_LSE_ATOMICS=y, SCHED_STACK_END_CHECK=y, BUG_ON_DATA_CORRUPTION=y, SECURITY_DMESG_RESTRICT=y" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, ARM64_LSE_ATOMICS=y, SCHED_STACK_END_CHECK=y, BUG_ON_DATA_CORRUPTION=y, SECURITY_DMESG_RESTRICT=y; KCFLAGS=-mtune=cortex-a76" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
