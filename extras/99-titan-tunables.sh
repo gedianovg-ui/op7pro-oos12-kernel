@@ -1,15 +1,29 @@
 #!/system/bin/sh
-# Titan Hybrid Kernel — runtime tunables applied at boot (KernelSU service.d)
-# All values can be changed live; delete this file to return to OOS defaults.
+# Titan Hybrid Kernel — runtime tunables (KernelSU service.d)
+# Must run AFTER sys.boot_completed: init.qcom.rc resets dm-*/queue/read_ahead_kb
+# to 512 in its "on property:sys.boot_completed=1" action, and
+# /vendor/bin/init.qcom.post_boot.sh writes watermark_scale_factor=1 at boot.
 
-# Sequential read throughput on /data,/system,/vendor: 512 -> 2048 KiB
-# (measured on run42: dd 300 MiB with drop_caches, dm-2 512=835 MB/s, 1024=1043 MB/s, 2048=1195 MB/s)
-for d in dm-0 dm-1 dm-2 dm-3; do
-  [ -e /sys/block/$d/queue/read_ahead_kb ] && echo 2048 > /sys/block/$d/queue/read_ahead_kb
-done
+export PATH=/system/bin:/system/xbin:/vendor/bin:$PATH
+LOG=/data/local/tmp/99-titan-tunables.log
 
-# OPLUS_MULTI_KSWAPD: two kswapd threads instead of one
-[ -e /proc/sys/vm/kswapd_threads ] && echo 2 > /proc/sys/vm/kswapd_threads
+apply() {
+  for d in dm-0 dm-1 dm-2 dm-3; do
+    [ -e /sys/block/$d/queue/read_ahead_kb ] && echo 2048 > /sys/block/$d/queue/read_ahead_kb
+  done
+  [ -e /proc/sys/vm/kswapd_threads ] && echo 2 > /proc/sys/vm/kswapd_threads
+  [ -e /proc/sys/vm/watermark_scale_factor ] && echo 10 > /proc/sys/vm/watermark_scale_factor
+  echo "$(date) applied: dm0=$(cat /sys/block/dm-0/queue/read_ahead_kb) dm1=$(cat /sys/block/dm-1/queue/read_ahead_kb) dm2=$(cat /sys/block/dm-2/queue/read_ahead_kb) dm3=$(cat /sys/block/dm-3/queue/read_ahead_kb) kswapd=$(cat /proc/sys/vm/kswapd_threads) wsf=$(cat /proc/sys/vm/watermark_scale_factor)" >> $LOG
+}
 
-# Wake kswapd slightly earlier (low/high watermark +~1.5k pages on Normal zone)
-[ -e /proc/sys/vm/watermark_scale_factor ] && echo 10 > /proc/sys/vm/watermark_scale_factor
+(
+  i=0
+  while [ "$(getprop sys.boot_completed)" != "1" ] && [ $i -lt 180 ]; do
+    sleep 1
+    i=$((i+1))
+  done
+  sleep 15
+  apply
+  sleep 45
+  apply
+) &

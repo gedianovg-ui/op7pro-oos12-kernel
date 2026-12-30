@@ -681,3 +681,15 @@ A2/A6/A8/B7/B12 трогать не нужно.
 `/data/adb/service.d/99-titan-tunables.sh` (KernelSU, исполняется на
 late_start; init.rc уже выставил 512, поэтому наш 2048 остаётся). Удалить файл —
 вернуть дефолты OOS.
+
+### 10.1. Первая проверка после перезагрузки: кто сбрасывает тюнинги
+После ребута значения не удержались: `dm-*=512`, `wsf=1`, `kswapd_threads=2`.
+Причина: `init.qcom.rc` в `on property:sys.boot_completed=1` пишет
+`read_ahead_kb=512` для dm-0..2 (а `init.qcom.rc` до этого — 2048 «на время
+загрузки»), а `/vendor/bin/init.qcom.post_boot.sh` (строки 865/4934/5110)
+пишет `watermark_scale_factor=1`. service.d-скрипт исполняется раньше
+(`late_start`), поэтому его значения перезаписываются.
+Исправлено: `extras/99-titan-tunables.sh` теперь в фоне ждёт
+`sys.boot_completed=1`, спит 15 с, применяет значения, затем повторяет через
+45 с; пишет лог в `/data/local/tmp/99-titan-tunables.log`. `kswapd_threads=2`
+держится и без повтора (его никто не перезаписывает).
