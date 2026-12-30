@@ -413,6 +413,28 @@ apply_build_fixes() {
       warn "H.41 oppo-nfc-chipset compat patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 1 from stable 4.14.180 -> 4.14.336 (files not modified by
+  # OPlus, so the upstream fixes apply verbatim with --fuzz=0):
+  #   fs/seq_file.c            CVE-2021-33909 (seq_buf_alloc size overflow)
+  #   net/netfilter/x_tables.c + ip_tables.c + ip6_tables.c
+  #                            CVE-2021-22555 (xt_compat heap OOB write),
+  #                            xt mutex locking, smp_mb in xt_replace_table,
+  #                            ip6t fragoff init
+  #   net/sched/cls_u32.c      CVE-2022-29581 (u32 UAF) + indev/res fixes
+  #   net/ipv6/esp6.c          CVE-2022-27666 (esp6_output_head heap overflow)
+  #   net/sched/cls_fw.c, cls_route.c, act_api.c  classifier / TC_ACT_REPEAT fixes
+  #   ipc/sem.c, kernel/ptrace.c, net/rds/recv.c, net/bluetooth/hidp/core.c,
+  #   net/ipv6/ip6_tunnel.c, net/ipv6/sit.c  assorted stable fixes
+  log "Applying stable 4.14.180->336 backport part 1 (0018)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0018-stable-4.14.180-336-backport-part1.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 1 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 1 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

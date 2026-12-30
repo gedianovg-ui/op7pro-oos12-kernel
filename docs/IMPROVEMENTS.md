@@ -709,3 +709,43 @@ watermark_scale_factor 1, kswapd_threads 1). Для раздачи удобно 
 KernelSU/Magisk-модуль (module.prop + service.sh) или положить скрипт в
 релиз с инструкцией. Ядро рассчитано на OOS 12.1 H.41 (совместимость со
 стоковыми .ko H.41, патчи 0003/0004/0010/0012/0017).
+
+## 11. Бэкпорт stable 4.14.y — часть 1 (патч 0018)
+
+Скачаны инкрементальные патчи stable 4.14.180→4.14.336 (kernel.org, 156 шт.),
+из них собраны изменения по файлам, которые OPlus не менял (сверено с
+v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` применены (dry-run
+`--fuzz=0` на чистом дереве OK):
+- `fs/seq_file.c` — CVE-2021-33909 (переполнение `seq_buf_alloc`, Sequoia);
+- `net/netfilter/x_tables.c` + `net/ipv4/netfilter/ip_tables.c` +
+  `net/ipv6/netfilter/ip6_tables.c` — CVE-2021-22555 (heap OOB write в
+  xt_compat, memset `newinfo->entries`), блокировки `xt[af].mutex` в
+  match/target_revfn, `smp_mb()` в `xt_replace_table`, `acpar.fragoff = 0`
+  в `ip6t_do_table` (x_tables.c у OPlus менялся только в
+  `xt_alloc_table_info` — ханки не пересекаются);
+- `net/sched/cls_u32.c` — CVE-2022-29581 (UAF при удалении/замене u32-узла,
+  `__u32_destroy_key`), порядок валидации `TCA_U32_INDEV`, убрано копирование
+  `res` в `u32_init_knode`;
+- `net/ipv6/esp6.c` — CVE-2022-27666 (heap overflow в `esp6_output_head`,
+  `page_address` вместо kmap, проверка `ALIGN(...) > PAGE_SIZE`), проверка
+  ошибки `pskb_trim` в `esp_remove_trailer`;
+- `net/sched/cls_fw.c`, `net/sched/cls_route.c`, `net/sched/act_api.c` —
+  валидация handle/indev/classid, TTL для `TC_ACT_REPEAT` (защита от
+  бесконечного цикла);
+- `ipc/sem.c` — перенос `rcu_read_lock()` до чтения `queue.status`
+  (semtimedop race/UAF);
+- `kernel/ptrace.c` — `PTRACE_KILL` через `send_sig_info`, защита от
+  «spurious pid» в `ptrace_freeze_traced`, проверка `PTRACE_O_SUSPEND_SECCOMP`
+  в `ptrace_attach`;
+- `net/rds/recv.c` — zero-init cmsg (утечка стека), корректный break при
+  ошибке `rds_cmsg_recv`;
+- `net/bluetooth/hidp/core.c` — wait queue на `ctrl_sock`, `del_timer_sync`;
+- `net/ipv6/ip6_tunnel.c`, `net/ipv6/sit.c` — `dev_hold` в init, порядок
+  destroy в netns, гонки MTU (`WRITE_ONCE`), `needed_headroom`, prl-список.
+
+Не вошло в часть 1 (нужны связанные файлы/заголовки, отдельными частями):
+`net/unix/af_unix.c` (scm.h / sk_peer_lock / unix_gc), `fs/signalfd.c`
+(`wake_up_pollfree`), `net/ipv6/route.c`/`ip6_input.c` (OPlus-правки),
+`net/bluetooth/l2cap_core.c`, `hci_event.c`, `hci_sock.c`, `fs/ext4/*`,
+`kernel/futex.c`, `fs/eventpoll.c`, `net/packet/af_packet.c`, `net/ipv4/tcp*`
+(OPlus-правки или большие серии).
