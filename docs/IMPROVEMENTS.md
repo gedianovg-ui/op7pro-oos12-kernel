@@ -635,3 +635,15 @@ PREEMPT Wed Dec 30 15:45:13 UTC 2026`, `boot_completed=1`, 26 модулей,
 **run42 = партия E:** `KCFLAGS="-mtune=cortex-a76"` в `make_args` (тюнинг
 планирования инструкций под Kryo 485 big cores / Cortex-A76; новых ISA-фич не
 добавляет, A55-кластер не затрагивает). Конфиг и патчи — как в run41.
+
+### 9.11. run42 загрузился (партия E принята) — серия A–E завершена
+run42 (`KCFLAGS=-mtune=cortex-a76`) загрузился и проверен: `4.14.180-perf+ #1
+SMP PREEMPT Wed Dec 30 16:06:56 UTC 2026`, `boot_completed=1`, 26 модулей,
+`max98937_dlkm` Live, kallsyms скрыт, dmesg (root) 0 ошибок/`Oops`/`BUG`,
+`dmesg_restrict=1`, NFC (`/dev/pn553`, `NQ330`, `com.android.nfc` жив),
+`MemAvailable` 4.39 ГиБ, `IonTotalCache` ~50 МиБ, в crash-буфере только шум
+загрузки `init`, `media.camera`/`nfc` сервисы на месте, CPU в норме после
+загрузки. Итог серии: run33 (A) → run38 (ION_DEFER_FREE) → run39 (+0014,+0017)
+→ run40 (C: LSE+0016) → run41 (D: hardening) → run42 (E: -mtune) — все партии
+приняты; единственное, что пришлось откатить — отключение memleak-debug
+(`DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`), оно и вызывало бутлуп.

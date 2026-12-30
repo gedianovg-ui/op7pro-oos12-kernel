@@ -495,7 +495,8 @@ readback возвращает старые значения и на старте
   `arch_spin_trylock`), остальное как в run39 — загрузился, `IonTotalCache`
   ~69 МиБ, NFC работает. **run41 = партия D:** `SCHED_STACK_END_CHECK=y` +
   `BUG_ON_DATA_CORRUPTION=y` + `SECURITY_DMESG_RESTRICT=y` — загрузился,
-  `dmesg_restrict=1` подтверждён. **run42 = партия E:** `KCFLAGS=-mtune=cortex-a76`.
+  `dmesg_restrict=1` подтверждён. **run42 = партия E:** `KCFLAGS=-mtune=cortex-a76`
+  — загрузился, серия A–E завершена (откачено только отключение memleak-debug).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
