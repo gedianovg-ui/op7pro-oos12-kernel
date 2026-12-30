@@ -497,6 +497,9 @@ readback возвращает старые значения и на старте
   `BUG_ON_DATA_CORRUPTION=y` + `SECURITY_DMESG_RESTRICT=y` — загрузился,
   `dmesg_restrict=1` подтверждён. **run42 = партия E:** `KCFLAGS=-mtune=cortex-a76`
   — загрузился, серия A–E завершена (откачено только отключение memleak-debug).
+  **run43 = бэкпорт stable 4.14.180→336, часть 1** (патч `0018`: seq_file,
+  x_tables/ip_tables/ip6_tables, cls_u32/cls_fw/cls_route/act_api, esp6,
+  ipc/sem, ptrace, rds, hidp, ip6_tunnel, sit; см. `docs/IMPROVEMENTS.md` §11).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -545,7 +548,8 @@ patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_
 patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # пол ION system heap 200→64 МиБ, bootup 400→128 МиБ (все этапы)
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
 patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возврат prfm в LL/SC-ветку arch_spin_trylock для ARM64_LSE_ATOMICS (все этапы)
-patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы — ВРЕМЕННО ОТКЛЮЧЁН в build.sh (бутлуп: см. §9.4)
+patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы
+patches/4.14/0018-stable-4.14.180-336-backport-part1.patch  # бэкпорт stable 4.14.180→336, часть 1 (seq_file, x_tables/ip_tables/ip6_tables, cls_u32/fw/route, act_api, esp6, ipc/sem, ptrace, rds, hidp, ip6_tunnel, sit)
 extras/99-titan-tunables.sh               # runtime-тюнинги (read_ahead dm-* 2048, kswapd_threads=2, watermark_scale_factor=10) → /data/adb/service.d/
 dist/                                     # артефакты (в .gitignore)
 ```
