@@ -364,6 +364,20 @@ apply_build_fixes() {
       warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # With CONFIG_ARM64_LSE_ATOMICS=y the LL/SC fallback in arch_spin_trylock()
+  # must have the same instruction count as the LSE alternative; the OPlus
+  # tree dropped the "prfm pstl1strm, %2" line, so Clang 13 fails to assemble
+  # the alternative ("attempt to move .org backwards"). Restore the prefetch.
+  log "Applying arm64 spin_trylock LSE alternative length fix (0016)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "arm64 spin_trylock LSE length fix failed on $KERNEL_SHA"
+      fi
+      warn "arm64 spin_trylock LSE length fix did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # ION system heap pins at least 200 MB in its page pools and pre-fills up to
   # 800 MB at boot (MIN_ION_POOL_PAGES / MIN_ION_POOL_PAGES_BOOTUP). Lower the
   # floor to 64 MB and the bootup target to 128 MB per pool phase to give the
@@ -486,7 +500,8 @@ apply_production_config() {
       -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC \
       -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
       -e TCP_CONG_BBR -e NET_SCH_FQ \
-      -e ION_DEFER_FREE_NO_SCHED_IDLE
+      -e ION_DEFER_FREE_NO_SCHED_IDLE \
+      -e ARM64_LSE_ATOMICS
   )
 }
 
@@ -502,8 +517,11 @@ apply_production_config() {
 #   TCP_CONG_ADVANCED / TCP_CONG_BBR / NET_SCH_FQ  BBR + FQ available, cubic default
 #   DEFAULT_CUBIC        written by the DEFAULT_TCP_CONG choice once TCP_CONG_ADVANCED=y
 #   ION_DEFER_FREE_NO_SCHED_IDLE  ion deferred-free thread not forced to SCHED_IDLE
-#   (run37 bootlooped with ION_DEFER_FREE + memleak-debug off; run38 keeps only
-#    ION_DEFER_FREE to split the two; memleak-debug off is dropped for now)
+#   (run37 bootlooped with ION_DEFER_FREE + memleak-debug off; run38 kept only
+#    ION_DEFER_FREE and booted -> the memleak-debug-off trio
+#    DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n is the bootloop culprit and
+#    stays at the stock =y; do not re-disable it)
+#   ARM64_LSE_ATOMICS    use ARMv8.1 LSE atomics on Kryo 485 (A76/A55); needs 0016
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -519,6 +537,7 @@ PRODUCTION_CONFIG_DELTAS=(
   NET_SCH_FQ
   DEFAULT_CUBIC
   ION_DEFER_FREE_NO_SCHED_IDLE
+  ARM64_LSE_ATOMICS
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
@@ -809,7 +828,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, ARM64_LSE_ATOMICS=y" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)

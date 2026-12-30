@@ -597,3 +597,17 @@ memleak-debug** (`DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`), а не 0014 �
 0017. `ION_DEFER_FREE_NO_SCHED_IDLE=y` принят.
 **run39 = база run38 + 0014 (ION pool 64 МиБ) + 0017 (NFC-совместимость)** —
 проверяем, что 0014 и 0017 сами по себе безопасны. memleak-debug остаётся `=y`.
+
+### 9.8. run39 загрузился: 0014 + 0017 приняты; run40 = партия C (LSE)
+run39 (база run38 + 0014 + 0017) загрузился и проверен: `4.14.180-perf+ #1 SMP
+PREEMPT Wed Dec 30 15:06:37 UTC 2026`, `boot_completed=1`, 26 модулей,
+`max98937_dlkm` Live, kallsyms скрыт, dmesg без ошибок/`Oops`/`BUG`, MemAvailable
+4.27 ГиБ, `IonTotalCache` ~157 МиБ (пол 64 МиБ работает под давлением, на
+холостом ходу пул не сжимается), load average 0.56 (crash-loop NFC исчез).
+NFC: `/dev/pn553`, `/proc/oplus_nfc/chipset` = `NQ330`, `pn544_dev_open/ioctl`
+от `nfc@1.2-service`, `com.android.nfc` живой, `android.nfc.INfcAdapter` в
+service list, падений NFC в crash-буфере нет. 0014 и 0017 приняты.
+
+**run40 = партия C:** `ARM64_LSE_ATOMICS=y` + патч `0016`
+(`prfm pstl1strm, %2` в LL/SC-ветке `arch_spin_trylock`, иначе Clang 13 падает
+с `attempt to move .org backwards`). Всё остальное — как в run39.
