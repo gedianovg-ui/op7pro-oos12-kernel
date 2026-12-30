@@ -546,6 +546,7 @@ patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # пол ION system he
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
 patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возврат prfm в LL/SC-ветку arch_spin_trylock для ARM64_LSE_ATOMICS (все этапы)
 patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы — ВРЕМЕННО ОТКЛЮЧЁН в build.sh (бутлуп: см. §9.4)
+extras/99-titan-tunables.sh               # runtime-тюнинги (read_ahead dm-* 2048, kswapd_threads=2, watermark_scale_factor=10) → /data/adb/service.d/
 dist/                                     # артефакты (в .gitignore)
 ```
 

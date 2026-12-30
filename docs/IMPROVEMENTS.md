@@ -647,3 +647,37 @@ SMP PREEMPT Wed Dec 30 16:06:56 UTC 2026`, `boot_completed=1`, 26 модулей
 → run40 (C: LSE+0016) → run41 (D: hardening) → run42 (E: -mtune) — все партии
 приняты; единственное, что пришлось откатить — отключение memleak-debug
 (`DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`), оно и вызывало бутлуп.
+
+## 10. Runtime-тюнинг на run42 (31.12.2026)
+
+Сняты живые значения (run42) — OOS уже выставляет большинство тюнингов:
+schedutil `pl=1`, `hispeed_load=90`, `hispeed_freq` 1209.6/1612.8 МГц,
+`up=0`/`down=0/1000`; WALT `upmigrate=95`, `downmigrate=85`,
+`group_up=100`, `group_down=95`, `rotate_big_tasks=1`; core_ctl 60/30
+(cpu4 min2/max3, cpu7 min0/max1); GPU `default_pwrlevel=4`, `idle_timer=80`,
+`pmqos_active_latency=44`, `msm-adreno-tz`; `swappiness=160`,
+`direct_swappiness=60`, `extra_free_kbytes=62191`; `sda` `[cfq]`,
+`fg_io_opt=1`; zram `[zstd]` 4 ГиБ; `/data` смонтирован с `discard`;
+`lmkd` активен, kernel LMK (enable_lmk=1) за 5 ч ни разу не сработал.
+A2/A6/A8/B7/B12 трогать не нужно.
+
+Что реально дало эффект (замеры на устройстве):
+- **`read_ahead_kb` на dm-0..dm-3: 512 → 2048 КиБ.** `dd` 300 МиБ с
+  `drop_caches` (4 итерации, /data=dm-2): 512 → ~835 МБ/с, 1024 → ~1043 МБ/с,
+  2048 → ~1195 МБ/с (+43% к стоку); 4096 без выигрыша. `sda` (128) на путь
+  /data не влияет (readahead считается на queue dm-2); init.qcom.rc сам когда-то
+  ставит 2048, но init.rc позже перезаписывает на 512.
+- **`kswapd_threads`: 1 → 2** (`OPLUS_MULTI_KSWAPD`) — появились `kswapd0:0` и
+  `kswapd0:1`, без побочных эффектов.
+- **`watermark_scale_factor`: 1 → 10** — low/high Normal zone 15010/15553 →
+  16002/17537 страниц (~+6–10 МБ запаса), эффект небольшой, оставлено.
+- zram `compact`: `echo 1 > compact` — `mem_used` 413839→413618 КБ (~0.2 МБ),
+  бесполезно, не закрепляем.
+- `enable_lmk=0` не требуется: kernel LMK не срабатывал, убивает `lmkd`
+  (`am_kill` в events). `cpu_boost`/`sched_assist` input boost не включаем —
+  OPlus управляет ими по сценам.
+
+Закреплено скриптом `extras/99-titan-tunables.sh` →
+`/data/adb/service.d/99-titan-tunables.sh` (KernelSU, исполняется на
+late_start; init.rc уже выставил 512, поэтому наш 2048 остаётся). Удалить файл —
+вернуть дефолты OOS.
