@@ -693,3 +693,19 @@ late_start; init.rc уже выставил 512, поэтому наш 2048 ос
 `sys.boot_completed=1`, спит 15 с, применяет значения, затем повторяет через
 45 с; пишет лог в `/data/local/tmp/99-titan-tunables.log`. `kswapd_threads=2`
 держится и без повтора (его никто не перезаписывает).
+
+### 10.2. Проверка после ребута — ок; как делиться с сообществом
+После второго ребута: `dm-0..3=2048`, `kswapd_threads=2`,
+`watermark_scale_factor=10`; в `/data/local/tmp/99-titan-tunables.log` две
+строки `applied` (через 15 с и 60 с после `boot_completed`). Тюнинги
+закреплены на устройстве через `/data/adb/service.d/99-titan-tunables.sh`
+(KernelSU; тот же путь работает и в Magisk).
+**Для сообщества:** AnyKernel3-zip несёт только ядро (Image/DTB) — скрипт
+`/data/adb/service.d/` в zip не входит, поэтому у других пользователей
+тюнинги не применятся, пока они сами не установят скрипт (нужен root
+KernelSU/Magisk): `cp 99-titan-tunables.sh /data/adb/service.d/ && chmod 755`.
+Без скрипта ядро работает штатно с дефолтами OOS (dm read_ahead 512,
+watermark_scale_factor 1, kswapd_threads 1). Для раздачи удобно оформить
+KernelSU/Magisk-модуль (module.prop + service.sh) или положить скрипт в
+релиз с инструкцией. Ядро рассчитано на OOS 12.1 H.41 (совместимость со
+стоковыми .ko H.41, патчи 0003/0004/0010/0012/0017).
