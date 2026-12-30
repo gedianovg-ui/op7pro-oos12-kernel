@@ -794,3 +794,21 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
 `af_unix.c` (нужны `include/net/scm.h`, `sk_peer_lock`, `unix_gc`), `futex.c`,
 `eventpoll.c`, `tcp_input.c`, `ip6_input.c`, `route.c`, `cred.c` (atomic_long_t),
 `netfilter/nf_conntrack_*`, `igmp.c`, `ip_tables` уже вошли.
+
+### 11.3. Часть 3 (0020) — первая попытка и исправление
+Первая версия 0020 включала ещё `af_packet.c`, `sctp/*`, `ipv6_sockglue.c`
+(+`include/linux/ipv6.h`, `include/net/ipv6.h`) — сборка run45 упала:
+- `ip6_dst_lookup_flow`: ханк `include/net/ipv6.h` меняет сигнатуру на 4
+  аргумента, а все вызывающие (`net/ipv6/*`, `l2tp_ip6.c`, `sctp/ipv6.c`)
+  не обновлены; `ipv6_sockglue.c` тянет `__ipv6_sock_ac_close` из `anycast.c`;
+- `af_packet.c`: новые хелперы `packet_sock_flag*`, `PACKET_SOCK_*`,
+  `af_packet_net`, `skb_setup_tx_timestamp` — из `net/packet/internal.h` и
+  `include/linux/skbuff.h`/`net/core/skbuff.c` (не входили в патч);
+- `sctp`: `sctp_endpoint_hold` в `structs.h` и `sctp_for_each_transport`
+  требуют ещё `endpointola.c`/`sctp_diag.c` и т.д.
+**Исправлено:** `0020` пересобран только из самодостаточных файлов (10 файлов,
+23.5 КБ): `af_netlink.c`, `rtnetlink.c` + `rtnetlink.h`, `sch_qfq.c`,
+`sch_fq_codel.c`, `seccomp.c`, `ipc/shm.c` + `shm.h`, `fib_frontend.c`,
+`fib_rules.c`; dry-run `--fuzz=0` OK. Отложено в часть 4+: `af_packet.c`
+(добрать `net/packet/internal.h` + `skb_setup_tx_timestamp`),
+`ipv6_sockglue.c` (широкий набор ipv6-файлов), `sctp/*` (доп. файлы).

@@ -452,18 +452,16 @@ apply_build_fixes() {
       warn "stable backport part 2 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
-  # Backport part 3 from stable 4.14.180 -> 4.14.336:
-  #   net/packet/af_packet.c (49 hunks; the 4.14.258 bitmap_free hunk is
-  #     already present in the OPlus tree, skipped)
+  # Backport part 3 from stable 4.14.180 -> 4.14.336 (self-contained files):
   #   net/netlink/af_netlink.c, net/core/rtnetlink.c + include/net/rtnetlink.h
-  #   net/sctp/socket.c + include/net/sctp/{constants,sctp,structs}.h
-  #     (OPlus already has the bool from_addr_param hunk, skipped)
   #   net/sched/sch_qfq.c, net/sched/sch_fq_codel.c
   #   kernel/seccomp.c (SECCOMP_MODE_DEAD / KILL_PROCESS handling)
   #   ipc/shm.c + include/linux/shm.h (shm_clist_rm race fix)
-  #   net/ipv6/ipv6_sockglue.c + include/linux/ipv6.h + include/net/ipv6.h
   #   net/ipv4/fib_frontend.c, net/core/fib_rules.c
-  log "Applying stable 4.14.180->336 backport part 3 (0020: packet/netlink/sctp/sched/seccomp/shm/ipv6/fib)"
+  # af_packet.c, sctp/* and ipv6_sockglue.c need extra cross-file backports
+  # (net/packet/internal.h + skbuff helpers, more sctp files, ip6_dst_lookup_flow
+  # callers) and are deferred to a later part.
+  log "Applying stable 4.14.180->336 backport part 3 (0020: netlink/rtnetlink/sched/seccomp/shm/fib)"
   (
     cd "$KERNEL_SRC"
     if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0020-stable-4.14.180-336-backport-part3.patch"; then
