@@ -611,3 +611,15 @@ service list, падений NFC в crash-буфере нет. 0014 и 0017 пр
 **run40 = партия C:** `ARM64_LSE_ATOMICS=y` + патч `0016`
 (`prfm pstl1strm, %2` в LL/SC-ветке `arch_spin_trylock`, иначе Clang 13 падает
 с `attempt to move .org backwards`). Всё остальное — как в run39.
+
+### 9.9. run40 загрузился (партия C принята); run41 = партия D (hardening)
+run40 (`ARM64_LSE_ATOMICS=y` + 0016) загрузился и проверен: `4.14.180-perf+ #1
+SMP PREEMPT Wed Dec 30 15:28:10 UTC 2026`, `boot_completed=1`, 26 модулей,
+kallsyms скрыт, `CONFIG_ARM64_LSE_ATOMICS=y` в `/proc/config.gz`, dmesg 0
+ошибок/`Oops`/`BUG`, MemAvailable 4.41 ГиБ, `IonTotalCache` ~69 МиБ (пол 64 МиБ
+работает: пул сжался под давлением), NFC (`/dev/pn553`, `NQ330`,
+`com.android.nfc` жив), в crash-буфере только шум загрузки `init`.
+**run41 = партия D:** `SCHED_STACK_END_CHECK=y` (проверка переполнения стека в
+`schedule()`), `BUG_ON_DATA_CORRUPTION=y` (порча связных списков → BUG, при
+`DEBUG_LIST=y`), `SECURITY_DMESG_RESTRICT=y` (чтение kmsg без CAP_SYSLOG
+запрещено; root/su по-прежнему читает). Остальное — как в run40.

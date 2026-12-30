@@ -501,7 +501,9 @@ apply_production_config() {
       -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP \
       -e TCP_CONG_BBR -e NET_SCH_FQ \
       -e ION_DEFER_FREE_NO_SCHED_IDLE \
-      -e ARM64_LSE_ATOMICS
+      -e ARM64_LSE_ATOMICS \
+      -e SCHED_STACK_END_CHECK -e BUG_ON_DATA_CORRUPTION \
+      -e SECURITY_DMESG_RESTRICT
   )
 }
 
@@ -522,6 +524,9 @@ apply_production_config() {
 #    DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n is the bootloop culprit and
 #    stays at the stock =y; do not re-disable it)
 #   ARM64_LSE_ATOMICS    use ARMv8.1 LSE atomics on Kryo 485 (A76/A55); needs 0016
+#   SCHED_STACK_END_CHECK  stack overrun check on schedule()
+#   BUG_ON_DATA_CORRUPTION  list corruption -> BUG (DEBUG_LIST already on)
+#   SECURITY_DMESG_RESTRICT  unprivileged kernel log read requires CAP_SYSLOG
 PRODUCTION_CONFIG_DELTAS=(
   MODULE_SIG_FORCE
   KSU
@@ -538,6 +543,9 @@ PRODUCTION_CONFIG_DELTAS=(
   DEFAULT_CUBIC
   ION_DEFER_FREE_NO_SCHED_IDLE
   ARM64_LSE_ATOMICS
+  SCHED_STACK_END_CHECK
+  BUG_ON_DATA_CORRUPTION
+  SECURITY_DMESG_RESTRICT
 )
 
 # Compare the effective configuration (only enabled options, CONFIG_X=y/m/...)
@@ -828,7 +836,7 @@ localversion_override=${LOCALVERSION_OVERRIDE}
 config_mode=${CONFIG_MODE}
 diag_dump=${DIAG_DUMP}
 diag_lockdep=${DIAG_LOCKDEP}
-production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, ARM64_LSE_ATOMICS=y" || echo "none (raw defconfig)")
+production_config=$([ "$CONFIG_MODE" = production ] && echo "vendor/debugfs.config (DEBUG_FS=n, PAGE_OWNER=n), IPA_UT=n, TOUCHPANEL_NT_PEN_SUPPORT=n, DEBUG_INFO=n, SOFTLOCKUP_DETECTOR=y, WQ_WATCHDOG=y, TCP_CONG_BBR=y, NET_SCH_FQ=y, ION_DEFER_FREE_NO_SCHED_IDLE=y, ARM64_LSE_ATOMICS=y, SCHED_STACK_END_CHECK=y, BUG_ON_DATA_CORRUPTION=y, SECURITY_DMESG_RESTRICT=y" || echo "none (raw defconfig)")
 config_deltas=$([ "$CONFIG_MODE" = production ] && echo "${PRODUCTION_CONFIG_DELTAS[*]}" || echo "none")
 module_sig_force=n
 target_build_variant=${TARGET_BUILD_VARIANT:-user} (CONFIG_OPLUS_USER_BUILD)
