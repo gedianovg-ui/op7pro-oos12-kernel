@@ -452,6 +452,27 @@ apply_build_fixes() {
       warn "stable backport part 2 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 3 from stable 4.14.180 -> 4.14.336:
+  #   net/packet/af_packet.c (49 hunks; the 4.14.258 bitmap_free hunk is
+  #     already present in the OPlus tree, skipped)
+  #   net/netlink/af_netlink.c, net/core/rtnetlink.c + include/net/rtnetlink.h
+  #   net/sctp/socket.c + include/net/sctp/{constants,sctp,structs}.h
+  #     (OPlus already has the bool from_addr_param hunk, skipped)
+  #   net/sched/sch_qfq.c, net/sched/sch_fq_codel.c
+  #   kernel/seccomp.c (SECCOMP_MODE_DEAD / KILL_PROCESS handling)
+  #   ipc/shm.c + include/linux/shm.h (shm_clist_rm race fix)
+  #   net/ipv6/ipv6_sockglue.c + include/linux/ipv6.h + include/net/ipv6.h
+  #   net/ipv4/fib_frontend.c, net/core/fib_rules.c
+  log "Applying stable 4.14.180->336 backport part 3 (0020: packet/netlink/sctp/sched/seccomp/shm/ipv6/fib)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0020-stable-4.14.180-336-backport-part3.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 3 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 3 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

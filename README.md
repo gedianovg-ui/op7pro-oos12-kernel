@@ -503,6 +503,9 @@ readback возвращает старые значения и на старте
   **run44 = бэкпорт stable, часть 2** (патч `0019`: весь Bluetooth
   `net/bluetooth/*` + `include/net/bluetooth/*` (BleedingTooth, L2CAP/HCI/SCO/
   mgmt/SMP/RFCOMM), плюс `wake_up_pollfree()` для signalfd/epoll; §11.1).
+  **run45 = бэкпорт stable, часть 3** (патч `0020`: af_packet, af_netlink,
+  rtnetlink, sctp, sch_qfq/fq_codel, seccomp, ipc/shm, ipv6_sockglue,
+  fib_frontend/fib_rules; §11.2).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -554,6 +557,7 @@ patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возвра
 patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы
 patches/4.14/0018-stable-4.14.180-336-backport-part1.patch  # бэкпорт stable 4.14.180→336, часть 1 (seq_file, x_tables/ip_tables/ip6_tables, cls_u32/fw/route, act_api, esp6, ipc/sem, ptrace, rds, hidp, ip6_tunnel, sit)
 patches/4.14/0019-stable-4.14.180-336-backport-part2-bluetooth-signalfd.patch # бэкпорт stable 4.14.180→336, часть 2: весь Bluetooth + wake_up_pollfree (signalfd/wait)
+patches/4.14/0020-stable-4.14.180-336-backport-part3.patch # бэкпорт stable 4.14.180→336, часть 3: af_packet, af_netlink, rtnetlink, sctp, sch_qfq/fq_codel, seccomp, ipc/shm, ipv6_sockglue, fib
 extras/99-titan-tunables.sh               # runtime-тюнинги (read_ahead dm-* 2048, kswapd_threads=2, watermark_scale_factor=10) → /data/adb/service.d/
 dist/                                     # артефакты (в .gitignore)
 ```

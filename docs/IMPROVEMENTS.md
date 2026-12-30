@@ -771,3 +771,26 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
   нужна проверка зависимостей от ext4.h), `af_unix.c` (scm.h/sk_peer_lock/gc),
   `af_packet.c`, `futex.c`, `eventpoll.c`, `tcp_input.c`, `ip6_input.c`,
   `route.c` — файлы с OPlus-правками.
+
+### 11.2. Бэкпорт stable — часть 3 (патч 0020)
+18 файлов, 50.8 КБ; все pristine vs v4.14.180, кроме OPlus-модифицированных
+`af_packet.c` (18 строк: `handle_dhcp`, `copy_from_user(sizeof)`, порядок
+`bitmap_free`), `include/linux/ipv6.h`/`include/net/ipv6.h`/`sctp/structs.h`
+(мелкие правки, ханки не пересекаются). Dry-run `--fuzz=0` на дереве OPlus — OK.
+- `net/packet/af_packet.c` — 49 ханков (packet_set_ring/packet_snd/recv/проверки
+  длин; ханк 4.14.258-259 `bitmap_free` уже есть в дереве OPlus — пропущен);
+- `net/netlink/af_netlink.c` — 23 ханка (netlink UAF/refcount/validation);
+- `net/core/rtnetlink.c` + `include/net/rtnetlink.h` — 11 ханков;
+- `net/sctp/socket.c` + `include/net/sctp/{constants,sctp,structs}.h` — 24 ханка
+  (в structs.h ханк `bool from_addr_param` уже в OPlus — пропущен);
+- `net/sched/sch_qfq.c` (8), `sch_fq_codel.c` (2);
+- `kernel/seccomp.c` — 5 ханков (`SECCOMP_MODE_DEAD`, KILL_PROCESS);
+- `ipc/shm.c` + `include/linux/shm.h` — 9 ханков (`shm_clist_rm` race/UAF);
+- `net/ipv6/ipv6_sockglue.c` + `include/linux/ipv6.h` + `include/net/ipv6.h` — 7;
+- `net/ipv4/fib_frontend.c` (2), `net/core/fib_rules.c` (1).
+
+Осталось на следующие части: ext4 (нужен аккуратный разбор с OPlus `ext4.h`:
+переименование `ext4_data_block_valid` → `ext4_inode_block_valid` и др.),
+`af_unix.c` (нужны `include/net/scm.h`, `sk_peer_lock`, `unix_gc`), `futex.c`,
+`eventpoll.c`, `tcp_input.c`, `ip6_input.c`, `route.c`, `cred.c` (atomic_long_t),
+`netfilter/nf_conntrack_*`, `igmp.c`, `ip_tables` уже вошли.
