@@ -509,7 +509,9 @@ readback возвращает старые значения и на старте
   файлов (§11.3); **run46 = пересборка с исправленным 0020** — загрузился.
   **run47 = бэкпорт stable, часть 4** (патч `0021`: AF_PACKET + его зависимости
   `net/packet/internal.h`, `diag.c`, `packet_type.af_packet_net`,
-  `skb_setup_tx_timestamp`; §11.4).
+  `skb_setup_tx_timestamp`; §11.4) — загрузился.
+  **run48 = бэкпорт stable, часть 5** (патч `0022`: ext4 xattr — CVE-2022-1184,
+  ea_inode refcount, `EXT4_INODE_HAS_XATTR_SPACE`, `I_DATA_SEM_EA`; §11.5).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -563,6 +565,7 @@ patches/4.14/0018-stable-4.14.180-336-backport-part1.patch  # бэкпорт sta
 patches/4.14/0019-stable-4.14.180-336-backport-part2-bluetooth-signalfd.patch # бэкпорт stable 4.14.180→336, часть 2: весь Bluetooth + wake_up_pollfree (signalfd/wait)
 patches/4.14/0020-stable-4.14.180-336-backport-part3.patch # бэкпорт stable 4.14.180→336, часть 3: af_netlink, rtnetlink, sch_qfq/fq_codel, seccomp, ipc/shm, fib_frontend/fib_rules
 patches/4.14/0021-stable-4.14.180-336-backport-part4-af-packet.patch # бэкпорт stable 4.14.180→336, часть 4: AF_PACKET + packet/internal.h, diag.c, packet_type.af_packet_net, skb_setup_tx_timestamp
+patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch # бэкпорт stable 4.14.180→336, часть 5: ext4 xattr (xattr.c/xattr.h/acl.h + I_DATA_SEM_EA)
 extras/99-titan-tunables.sh               # runtime-тюнинги (read_ahead dm-* 2048, kswapd_threads=2, watermark_scale_factor=10) → /data/adb/service.d/
 dist/                                     # артефакты (в .gitignore)
 ```

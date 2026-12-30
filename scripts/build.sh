@@ -487,6 +487,21 @@ apply_build_fixes() {
       warn "stable backport part 4 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 5 from stable 4.14.180 -> 4.14.336 (ext4 xattr group):
+  #   fs/ext4/xattr.c (CVE-2022-1184 xattr UAF, ea_inode refcounting,
+  #     EXT4_INODE_HAS_XATTR_SPACE checks), fs/ext4/xattr.h, fs/ext4/acl.h,
+  #   and the I_DATA_SEM_EA enum entry in fs/ext4/ext4.h (OPlus ext4.h keeps
+  #   its own changes; only this hunk is applied, context matches).
+  log "Applying stable 4.14.180->336 backport part 5 (0022: ext4 xattr)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 5 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 5 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

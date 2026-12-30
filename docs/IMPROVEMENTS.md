@@ -824,3 +824,21 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
   (4.14.275-276, один ханк).
 Осталось: `ipv6_sockglue.c` (+`include/linux/ipv6.h`, `include/net/ipv6.h`,
 все вызывающие `ip6_dst_lookup_flow`: `net/ipv6/{af_inet6,datagram,inet6_connection_sock,ip6_output,raw,syncookies,tcp_ipv6}.c`, `net/dccp/ipv6.c`, `net/l2tp/l2tp_ip6.c`, `net/sctp/ipv6.c`; `anycast.c`+`addrconf.h` для `__ipv6_sock_ac_close`), и `sctp` (`socket.c`, `endpointola.c`, `sctp_diag.c`).
+
+### 11.5. Бэкпорт stable — часть 5 (патч 0022: ext4 xattr)
+4 файла (23 ханка, 10.2 КБ), dry-run `--fuzz=0` на дереве OPlus — OK:
+- `fs/ext4/xattr.c` — CVE-2022-1184 (UAF в ext4_xattr_set_entry при удалении
+  xattr), корректный `ext4_xattr_inode_dec_ref`/`iput`, проверки
+  `EXT4_INODE_HAS_XATTR_SPACE`, `lockdep_set_subclass(I_DATA_SEM_EA)`;
+- `fs/ext4/xattr.h` — `EXT4_INODE_HAS_XATTR_SPACE` и вспомогательное;
+- `fs/ext4/acl.h`;
+- `fs/ext4/ext4.h` — только ханк `I_DATA_SEM_EA` (4.14.316-317); OPlus-правки
+  ext4.h не затронуты.
+Почему не ipv6_sockglue в этой части: группа `ipv6_sockglue.c` требует
+связного рефакторинга 4.14.181+ (`ip6_dst_lookup_flow` с 4 аргументами,
+`ipv6_stub.ipv6_dst_lookup_flow`, `__ipv6_sock_ac_close`, `inet6_cleanup_sock`)
+с правкой `include/net/ipv6.h`, `include/net/addrconf.h`, `net/ipv6/af_inet6.c`,
+`ip6_output.c`, `route.c`, `tcp_ipv6.c`, `raw.c`, `datagram.c`,
+`inet6_connection_sock.c`, `syncookies.c`, `anycast.c`, `net/dccp/ipv6.c`,
+`net/l2tp/l2tp_ip6.c`, `net/sctp/ipv6.c` — часть из них модифицирована OPlus
+(ip6_output.c 48 строк, route.c 57), риск и объём высокие; отложено отдельно.
