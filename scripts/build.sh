@@ -364,19 +364,41 @@ apply_build_fixes() {
       warn "dsi read_u64 oppo fallback patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
-  # Patch 0014 (ION system heap pool floor 200->64 MB, bootup 400->128 MB) is
-  # kept in patches/4.14/ but NOT applied: run36 (batch B without 0017) gave the
-  # same boot hang as run34/35, so the culprit is in the memory batch. To split
-  # it, run37 kept only the config deltas (ION_DEFER_FREE_NO_SCHED_IDLE=y,
-  # DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n) and dropped 0014 — and still
-  # bootlooped. run38 keeps only ION_DEFER_FREE_NO_SCHED_IDLE=y (memleak-debug
-  # back to stock =y) to split the two config groups.
-  # Patch 0017 (H.41 "oppo-nfc-chipset" DT compat for drivers/nfc/oplus_nfc)
-  # is kept in patches/4.14/ but NOT applied while the boot-hang bisect runs.
-  # run34/35 hung with 0017 + memory batch; run36 (memory batch without 0017)
-  # hung the same way, so 0017 is not the cause — the memory batch is. 0017 can
-  # be re-enabled once the memory culprit is removed (it fixes the pn553 probe
-  # -ENOMEM / com.android.nfc crash-loop seen in run28/31/33).
+  # ION system heap pins at least 200 MB in its page pools and pre-fills up to
+  # 800 MB at boot (MIN_ION_POOL_PAGES / MIN_ION_POOL_PAGES_BOOTUP). Lower the
+  # floor to 64 MB and the bootup target to 128 MB per pool phase to give the
+  # ~200 MB back to apps/page cache; camera latency is checked on device.
+  # run38 showed the bootloop was caused by the memleak-debug-off config deltas
+  # (DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n), not by 0014; 0014 is
+  # re-enabled here for run39.
+  log "Applying ION pool floor reduction patch (0014: 200->64 MB floor, 400->128 MB bootup)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "ION pool floor reduction patch failed on $KERNEL_SHA"
+      fi
+      warn "ION pool floor reduction patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
+  # The OOS 12.1 (H.41) DTB describes the NFC chipset node as
+  # "oppo-nfc-chipset" (node nfc_chipset, properties chipset-18821 = "NQ330"),
+  # while this H.40 source drop matches only "oplus-nfc-chipset". Without the
+  # alias oplus_nfc never probes, is_support_chip() returns false, pn553 probe
+  # fails with -ENOMEM (no /dev/pn553) and com.android.nfc crash-loops because
+  # android.hardware.nfc@1.2::INfc/default is never registered. run36 (no 0017)
+  # bootlooped the same way as run34/35, so 0017 was not the bootloop cause;
+  # re-enabled for run39.
+  log "Applying H.41 oppo-nfc-chipset DT compat patch (0017)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "H.41 oppo-nfc-chipset compat patch failed on $KERNEL_SHA"
+      fi
+      warn "H.41 oppo-nfc-chipset compat patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

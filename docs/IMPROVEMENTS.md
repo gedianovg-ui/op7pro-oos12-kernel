@@ -585,3 +585,15 @@ run37 (без 0014 и 0017; `ION_DEFER_FREE_NO_SCHED_IDLE=y`, `DUMP_TASKS_MEM=n`
 - если run38 снова бутлуп → виновник — `ION_DEFER_FREE_NO_SCHED_IDLE`,
   отключаем и его (конфиг возвращается к рабочему run33), затем переходим к
   партиям C/D/E.
+
+### 9.7. run38 загрузился: виновник — отключение memleak-debug
+run38 (`ION_DEFER_FREE_NO_SCHED_IDLE=y` единственная дельта от стока, 0014/0017
+отключены, 1917 опций, паритет OK) **загрузился штатно**: `4.14.180-perf+ #1 SMP
+PREEMPT Wed Dec 30 14:35:35 UTC 2026`, `sys.boot_completed=1`, 26 модулей,
+`max98937_dlkm` Live, kallsyms скрыт (0), MemAvailable ~4.3 ГиБ, dmesg без
+`Unknown symbol`/`Oops`/`BUG`, в crash-буфере только пре-существующий
+`com.android.nfc` (0017 отключён). Вывод: бутлуп run34–37 вызывало **отключение
+memleak-debug** (`DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`), а не 0014 и не
+0017. `ION_DEFER_FREE_NO_SCHED_IDLE=y` принят.
+**run39 = база run38 + 0014 (ION pool 64 МиБ) + 0017 (NFC-совместимость)** —
+проверяем, что 0014 и 0017 сами по себе безопасны. memleak-debug остаётся `=y`.
