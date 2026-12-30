@@ -435,6 +435,23 @@ apply_build_fixes() {
       warn "stable backport part 1 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 2 from stable 4.14.180 -> 4.14.336:
+  #   whole Bluetooth subsystem (all files under net/bluetooth/ and
+  #   include/net/bluetooth/ that changed, all pristine vs v4.14.180;
+  #   hidp/core.c already covered by part 1): BleedingTooth (CVE-2020-12351/
+  #   12352), L2CAP/SCO/HCI fixes, hci_sock, mgmt, SMP, RFCOMM, 6lowpan...
+  #   fs/signalfd.c + kernel/sched/wait.c + include/linux/wait.h:
+  #   wake_up_pollfree() (signalfd/epoll use-after-free fix).
+  log "Applying stable 4.14.180->336 backport part 2 (0019: bluetooth + signalfd)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0019-stable-4.14.180-336-backport-part2-bluetooth-signalfd.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 2 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 2 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

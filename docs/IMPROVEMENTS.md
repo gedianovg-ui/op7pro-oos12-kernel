@@ -749,3 +749,25 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
 `net/bluetooth/l2cap_core.c`, `hci_event.c`, `hci_sock.c`, `fs/ext4/*`,
 `kernel/futex.c`, `fs/eventpoll.c`, `net/packet/af_packet.c`, `net/ipv4/tcp*`
 (OPlus-правки или большие серии).
+
+### 11.1. Бэкпорт stable — часть 2 (патч 0019: Bluetooth + signalfd)
+- **Bluetooth целиком**: все изменившиеся файлы `net/bluetooth/` и
+  `include/net/bluetooth/` (24 файла, 208 ханков; все pristine vs v4.14.180,
+  `hidp/core.c` уже в части 1): `l2cap_core.c` (55 ханков — BleedingTooth
+  CVE-2020-12351/12352, L2CAP UAF/refcount/ERTOM), `hci_event.c` (36),
+  `hci_sock.c` (14), `sco.c`, `hci_core.c`, `l2cap_sock.c`, `a2mp.c`, `mgmt.c`,
+  `rfcomm`, `cmtp`, `6lowpan.c`, `smp.c`, `amp.c`, `hci_conn.c`,
+  `hci_request.c`, `hci_sysfs.c` + `include/net/bluetooth/{bluetooth,hci_core,l2cap}.h`.
+- **signalfd**: `fs/signalfd.c` + `kernel/sched/wait.c` + `include/linux/wait.h`
+  (у OPlus в wait.h только `#define wake_up_sync`, ханки не пересекаются) —
+  `wake_up_pollfree()` / `__wake_up_pollfree()`, фикс UAF при
+  signalfd+epoll (CVE-2021-...).
+- Патч `0019` (67 КБ) собран из секций stable-инкрементов, применённых
+  последовательно в scratch; dry-run `--fuzz=0` на дереве OPlus — OK, 24 файла.
+- Не вошло (следующие части): ext4 (много файлов, часть модифицирована OPlus:
+  `ext4.h/namei/inode/super/mballoc/inline/extents/ialloc/ioctl/dir/file/...`;
+  pristine только `xattr.c`, `resize.c`, `block_validity.c`, `indirect.c`,
+  `migrate.c`, `extents_status.c`, `fsmap.c`, `include/trace/events/ext4.h` —
+  нужна проверка зависимостей от ext4.h), `af_unix.c` (scm.h/sk_peer_lock/gc),
+  `af_packet.c`, `futex.c`, `eventpoll.c`, `tcp_input.c`, `ip6_input.c`,
+  `route.c` — файлы с OPlus-правками.
