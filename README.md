@@ -489,7 +489,10 @@ readback возвращает старые значения и на старте
   конфиг-дельтах. **run38 = только `ION_DEFER_FREE_NO_SCHED_IDLE=y`**
   (memleak-debug возвращён в стоковое `=y`) — **загрузился**: виновник бутлупа —
   отключение memleak-debug (`DUMP_TASKS_MEM/KMALLOC_DEBUG/VMALLOC_DEBUG=n`).
-  **run39 = база run38 + 0014 + 0017** (проверка ION pool 64 МиБ и NFC-фикса).
+  **run39 = база run38 + 0014 + 0017** — загрузился, NFC работает (`/dev/pn553`,
+  `NQ330`, `com.android.nfc` живой, load average 0.56), `IonTotalCache` ~157 МиБ.
+  **run40 = партия C:** `ARM64_LSE_ATOMICS=y` + патч `0016` (prfm в
+  `arch_spin_trylock`), остальное как в run39.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -537,6 +540,7 @@ patches/4.14/0012-oos12.1-afe-dsm-compat-stubs.patch       # стабы afe_dsm_
 patches/4.14/0013-oos12.1-susfs-kallsyms-prefix-hide.patch # скрытие ksu_/__ksu_/susfs_/kernelsu по префиксам в kallsyms (этап 3)
 patches/4.14/0014-oos12.1-ion-reduce-pool-floor.patch     # пол ION system heap 200→64 МиБ, bootup 400→128 МиБ (все этапы)
 patches/4.14/0015-oos12.1-dsi-read-u64-oppo-compat.patch  # обёртка read_u64 для oppo,-fallback (все этапы)
+patches/4.14/0016-oos12.1-arm64-spin-trylock-lse-length-fix.patch # возврат prfm в LL/SC-ветку arch_spin_trylock для ARM64_LSE_ATOMICS (все этапы)
 patches/4.14/0017-oos12.1-h41-oppo-nfc-chipset-compat.patch # алиас oppo-nfc-chipset в oplus_nfc (DT H.41), все этапы — ВРЕМЕННО ОТКЛЮЧЁН в build.sh (бутлуп: см. §9.4)
 dist/                                     # артефакты (в .gitignore)
 ```
