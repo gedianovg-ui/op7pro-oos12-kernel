@@ -519,7 +519,9 @@ readback возвращает старые значения и на старте
   загрузился, проверен (ext4, NFC, TitanTune; §11.6).
   **run50 = бэкпорт stable, часть 7** (патч `0024`: SCTP) — сборка упала на
   2 ханках, зависящих от IPv6-бэкпорта; из `0024` они убраны (15 файлов), §11.7.1;
-  **run51 = пересборка с исправленным `0024`**.
+  **run51 = пересборка с исправленным `0024`** — загрузился, проверен (dmesg 0 ошибок,
+  сеть/NFC/память/TitanTune OK). **run52 = часть 8** (патч `0025`: остатки ext4 —
+  `super.c`, `page-io.c`, `inode.c` write_end; §11.8).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -575,7 +577,8 @@ patches/4.14/0020-stable-4.14.180-336-backport-part3.patch # бэкпорт stab
 patches/4.14/0021-stable-4.14.180-336-backport-part4-af-packet.patch # бэкпорт stable 4.14.180→336, часть 4: AF_PACKET + packet/internal.h, diag.c, packet_type.af_packet_net, skb_setup_tx_timestamp
 patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch # бэкпорт stable 4.14.180→336, часть 5: ext4 xattr (xattr.c/xattr.h/acl.h + I_DATA_SEM_EA)
 patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch # бэкпорт stable 4.14.180→336, часть 6: ext4 (block_validity+rename ext4_inode_block_valid, extents, mballoc, inline, ioctl, ialloc, resize, migrate, dir, file, fsync, fsmap, extents_status, ext4.h)
-patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт stable 4.14.180→336, часть 7: SCTP (16 файлов net/sctp + include/net/sctp)
+patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт stable 4.14.180→336, часть 7: SCTP (15 файлов; без sctp/ipv6.c и inet6_sock_destruct — отложены до IPv6-части)
+patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch # бэкпорт stable 4.14.180→336, часть 8: остатки ext4 (super.c recovery/journal error paths, page-io.c bounce page, inode.c write_end)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)

@@ -539,6 +539,25 @@ apply_build_fixes() {
       warn "stable backport part 7 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 8: remaining ext4 fixes from stable 4.14.180 -> 4.14.336
+  #   fs/ext4/super.c (journal error/recovery path returning errors, WARN_ON
+  #     instead of BUG_ON, commit_super checks; forward declarations fixed to
+  #     match the new int return types),
+  #   fs/ext4/page-io.c (pass pagecache and bounce page separately to
+  #     io_submit_add_bh / wbc_account_io),
+  #   fs/ext4/inode.c (ext4_write_end inline-data check).
+  # Deferred: fs/ext4/namei.c (7 hunks need manual merge against OPlus code)
+  # and inode.c I_DIRTY_INODE hunk (needs fs-writeback/fs.h 4.14.217-218).
+  log "Applying stable 4.14.180->336 backport part 8 (0025: ext4 leftovers)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 8 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 8 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

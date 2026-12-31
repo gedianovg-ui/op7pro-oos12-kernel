@@ -960,3 +960,24 @@ run50 упал на двух местах:
 `inet6_sock_destruct`/4-арг. вызовов в патче нет, старый
 `sctp_v6_destroy_sock` с `inet6_destroy_sock` сохранён. Эти ханки войдут в
 IPv6-часть. Следующая сборка — **run51**.
+
+### 11.8. Бэкпорт stable — часть 8 (патч 0025: остатки ext4)
+3 файла, 13.5 КБ; dry-run `--fuzz=0` на дереве OPlus и последовательно после
+`0023` — OK:
+- `fs/ext4/super.c` — все секции stable, кроме 1 ханка: `ext4_mark_recovery_complete`/
+  `ext4_clear_journal_err` теперь возвращают `int` (ошибки recovery/журнала
+  пробрасываются в mount/remount), `BUG_ON(!ext4_has_feature_journal)` →
+  `WARN_ON_ONCE` + возврат ошибки, `ext4_commit_super` без `buffer_mapped`
+  проверки, `failed_mount8` без `#ifdef CONFIG_QUOTA`; вручную исправлены
+  forward-декларации (`static void` → `static int`), из-за которых ханк не лёг;
+- `fs/ext4/page-io.c` — `io_submit_add_bh()` принимает `pagecache_page` и
+  `bounce_page` раздельно (`bio_add_page` использует bounce, `wbc_account_io` —
+  pagecache), плюс `set_buffer_write_io_error`; call-site поправлен вручную
+  (`io_submit_add_bh(io, inode, page, bounce_page, bh)`);
+- `fs/ext4/inode.c` — `ext4_write_end()`: inline-data ветка только при
+  `EXT4_STATE_MAY_INLINE_DATA` (1 ханк, вручную).
+Отложено: `fs/ext4/namei.c` (7 секций не легли из-за OPlus-правок: 194-195
+`ext4_search_dir`, 203-204 `-EPERM→-EXDEV`, 228-229/231-232 `release_bh`,
+282-283 `dx_probe`, 309-310 `inlined`, 326-327 `get_dx_countlimit` — нужен
+ручной разбор) и `inode.c` ханк `I_DIRTY_INODE` (требует 4.14.217-218:
+`include/linux/fs.h` + `fs/fs-writeback.c`).
