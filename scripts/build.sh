@@ -558,6 +558,24 @@ apply_build_fixes() {
       warn "stable backport part 8 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 9: core fs fixes from stable 4.14.180 -> 4.14.336
+  #   fs/aio.c, attr.c, binfmt_elf.c, binfmt_misc.c, buffer.c, coredump.c,
+  #   direct-io.c, file.c, inode.c, libfs.c, pipe.c, pnode.c, select.c, xattr.c
+  # Excluded because SUSFS patches 0008/0009 touch the same files:
+  #   fs/exec.c, namei.c, readdir.c, stat.c, statfs.c, super.c
+  # Excluded because hunks did not apply with --fuzz=0:
+  #   fs/block_dev.c (4.14.185-186), fs/eventpoll.c (4.14.200-201),
+  #   fs/file_table.c (4.14.256-257)
+  log "Applying stable 4.14.180->336 backport part 9 (0026: fs)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 9 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 9 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

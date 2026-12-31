@@ -981,3 +981,20 @@ IPv6-часть. Следующая сборка — **run51**.
 282-283 `dx_probe`, 309-310 `inlined`, 326-327 `get_dx_countlimit` — нужен
 ручной разбор) и `inode.c` ханк `I_DIRTY_INODE` (требует 4.14.217-218:
 `include/linux/fs.h` + `fs/fs-writeback.c`).
+
+### 11.9. Бэкпорт stable — часть 9 (патч 0026: fs)
+14 файлов, 17.7 КБ; dry-run `--fuzz=0` на дереве OPlus — OK; пересечений с
+патчами 0000–0025 нет:
+`fs/aio.c`, `fs/attr.c`, `fs/binfmt_elf.c`, `fs/binfmt_misc.c`, `fs/buffer.c`,
+`fs/coredump.c`, `fs/direct-io.c`, `fs/file.c`, `fs/inode.c`, `fs/libfs.c`,
+`fs/pipe.c`, `fs/pnode.c`, `fs/select.c`, `fs/xattr.c` (стабильные фиксы:
+переполнения/утечки/гонки, binfmt, pipe, xattr, select и т.д.).
+`fs/splice.c` не изменился — его stable-ханки уже присутствуют в OPlus базе.
+Исключено:
+- `fs/exec.c`, `namei.c`, `readdir.c`, `stat.c`, `statfs.c`, `super.c` —
+  пересекаются с SUSFS-патчами `0008`/`0009` (при применении 0026 до них
+  ломается порядок); нужен отдельный ручной разбор/перестановка;
+- `fs/block_dev.c` (не лёг `4.14.185-186`), `fs/eventpoll.c` (не лёг
+  `4.14.200-201`), `fs/file_table.c` (не лёг `4.14.256-257`).
+Отложено также: `fs/ext4/namei.c` (7 секций) и `inode.c` `I_DIRTY_INODE`
+(нужен 4.14.217-218 `fs.h`+`fs-writeback.c`).

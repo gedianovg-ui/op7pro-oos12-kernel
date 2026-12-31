@@ -521,7 +521,8 @@ readback возвращает старые значения и на старте
   2 ханках, зависящих от IPv6-бэкпорта; из `0024` они убраны (15 файлов), §11.7.1;
   **run51 = пересборка с исправленным `0024`** — загрузился, проверен (dmesg 0 ошибок,
   сеть/NFC/память/TitanTune OK). **run52 = часть 8** (патч `0025`: остатки ext4 —
-  `super.c`, `page-io.c`, `inode.c` write_end; §11.8).
+  `super.c`, `page-io.c`, `inode.c` write_end; §11.8) — загрузился, проверен.
+  **run53 = часть 9** (патч `0026`: fs — 14 файлов; §11.9).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -579,6 +580,7 @@ patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch # бэкп
 patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch # бэкпорт stable 4.14.180→336, часть 6: ext4 (block_validity+rename ext4_inode_block_valid, extents, mballoc, inline, ioctl, ialloc, resize, migrate, dir, file, fsync, fsmap, extents_status, ext4.h)
 patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт stable 4.14.180→336, часть 7: SCTP (15 файлов; без sctp/ipv6.c и inet6_sock_destruct — отложены до IPv6-части)
 patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch # бэкпорт stable 4.14.180→336, часть 8: остатки ext4 (super.c recovery/journal error paths, page-io.c bounce page, inode.c write_end)
+patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch # бэкпорт stable 4.14.180→336, часть 9: fs (aio, attr, binfmt_elf, binfmt_misc, buffer, coredump, direct-io, file, inode, libfs, pipe, pnode, select, xattr)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)
