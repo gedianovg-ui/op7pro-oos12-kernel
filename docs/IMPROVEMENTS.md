@@ -1009,3 +1009,18 @@ run53 упал на двух файлах:
 **Исправлено:** `fs/select.c` и `fs/file.c` убраны из `0026`; осталось
 12 файлов (13.8 КБ), dry-run `--fuzz=0` OK, `set_restart_fn`/`fput_many`/
 `get_file_rcu_many` в патче отсутствуют. Следующая сборка — **run54**.
+
+### 11.10. Бэкпорт stable — часть 10 (патч 0027: kernel + ipc)
+31 файл, 233 ханка, 39 КБ (патч 66 КБ); dry-run `--fuzz=0` на дереве OPlus — OK;
+проверено совместно с `0003` (module.c) и `0008`/`0009` (sys.c, reboot.c) —
+после `0027` SUSFS-патчи ложатся (с offset), порядок в build.sh соблюдён.
+- `ipc/util.c`;
+- `kernel/`: `acct.c`, `async.c`, `audit.c`, `audit_fsnotify.c`,
+  `audit_watch.c`, `auditfilter.c`, `auditsc.c`, `compat.c`, `cred.c`,
+  `extable.c`, `fork.c`, `kexec_core.c`, `kexec_file.c`, `kprobes.c`,
+  `kthread.c`, `module.c`, `padata.c`, `pid_namespace.c`, `profile.c`,
+  `reboot.c`, `relay.c`, `smp.c`, `smpboot.c`, `sys.c`, `sysctl.c`,
+  `tracepoint.c`, `tsacct.c`, `umh.c`, `up.c`, `watchdog_hld.c`.
+Исключено: `kernel/elfcore.c` (stable 4.14.220-221 удаляет файл — пропущено),
+`kernel/{cpu,cpu_pm,exit,futex,panic,signal,workqueue}.c` (ханки не легли с
+`--fuzz=0`; вернём отдельно). Дальше — часть 11: `mm/*` + остатки kernel.

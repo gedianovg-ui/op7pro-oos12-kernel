@@ -524,7 +524,9 @@ readback возвращает старые значения и на старте
   `super.c`, `page-io.c`, `inode.c` write_end; §11.8) — загрузился, проверен.
   **run53 = часть 9** (патч `0026`: fs) — упала на `select.c`/`file.c`
   (`set_restart_fn`, `fput_many`/`get_file_rcu_many`), они убраны из `0026`
-  (12 файлов, §11.9.1); **run54 = пересборка с исправленным `0026`**.
+  (12 файлов, §11.9.1); **run54 = пересборка с исправленным `0026`** —
+  загрузился, проверен. **run55 = часть 10** (патч `0027`: kernel/ipc —
+  31 файл; §11.10).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -583,6 +585,7 @@ patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch # бэкпорт
 patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт stable 4.14.180→336, часть 7: SCTP (15 файлов; без sctp/ipv6.c и inet6_sock_destruct — отложены до IPv6-части)
 patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch # бэкпорт stable 4.14.180→336, часть 8: остатки ext4 (super.c recovery/journal error paths, page-io.c bounce page, inode.c write_end)
 patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch # бэкпорт stable 4.14.180→336, часть 9: fs (aio, attr, binfmt_elf, binfmt_misc, buffer, coredump, direct-io, inode, libfs, pipe, pnode, xattr)
+patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch # бэкпорт stable 4.14.180→336, часть 10: kernel/ipc (31 файл: audit, cred, fork, kprobes, module, kthread, smp, sysctl, tracepoint, umh и др. + ipc/util)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)

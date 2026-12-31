@@ -579,6 +579,24 @@ apply_build_fixes() {
       warn "stable backport part 9 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 10: core kernel/ipc fixes from stable 4.14.180 -> 4.14.336
+  #   ipc/util.c + kernel/{acct,async,audit,audit_fsnotify,audit_watch,
+  #   auditfilter,auditsc,compat,cred,extable,fork,kexec_core,kexec_file,
+  #   kprobes,kthread,module,padata,pid_namespace,profile,reboot,relay,smp,
+  #   smpboot,sys,sysctl,tracepoint,tsacct,umh,up,watchdog_hld}.c
+  # module.c (after 0003), sys.c/reboot.c (before 0008/0009) verified to apply.
+  # Excluded: kernel/elfcore.c (deleted by stable 4.14.220-221),
+  #   kernel/{cpu,cpu_pm,exit,futex,panic,signal,workqueue}.c (hunks failed).
+  log "Applying stable 4.14.180->336 backport part 10 (0027: kernel+ipc)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 10 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 10 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.
