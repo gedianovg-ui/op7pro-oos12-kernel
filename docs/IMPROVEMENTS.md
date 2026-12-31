@@ -1038,3 +1038,15 @@ run55 упал на 6 файлах (остальные 25 собрались):
   `uaccess`), `kernel/auditfilter.c` — `audit_send_list_thread` без объявления.
 **Исправлено:** все 6 файлов убраны из `0027`; осталось 25 файлов (44.9 КБ),
 dry-run `--fuzz=0` OK. Следующая сборка — **run56**.
+
+### 11.10.2. run56: ошибка выбора stage и link error audit_send_list
+run56 был запущен с **`stage=stock`** (в логе `Stage: stock (stage1-stock)`), а не
+`susfs` — артефакт с KSU/SUSFS не собирался. При этом сборка дошла до линковки
+и упала: `kernel/auditfilter.o: undefined reference to audit_send_list`.
+Причина: `0027` правил `kernel/audit.c`, где stable-патч переименовывает
+`audit_send_list()` → `audit_send_list_thread()` и обновляет вызов в
+`auditfilter.c`; но `auditfilter.c` был исключён из `0027` после run55, поэтому
+старый `auditfilter.c` остался без `audit_send_list()`.
+**Исправлено:** `kernel/audit.c` тоже убран из `0027` (осталось 24 файла,
+36.5 КБ), dry-run `--fuzz=0` OK; старые `audit.c`/`auditfilter.c` согласованы.
+Следующая сборка — **run57, обязательно `stage=susfs`**.

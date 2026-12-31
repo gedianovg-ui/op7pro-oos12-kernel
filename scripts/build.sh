@@ -580,10 +580,13 @@ apply_build_fixes() {
     fi
   )
   # Backport part 10: core kernel/ipc fixes from stable 4.14.180 -> 4.14.336
-  #   ipc/util.c + kernel/{acct,async,audit,audit_fsnotify,audit_watch,
+  #   ipc/util.c + kernel/{acct,async,audit_fsnotify,audit_watch,
   #   auditsc,extable,kexec_core,kexec_file,kprobes,kthread,padata,
   #   pid_namespace,profile,reboot,relay,smp,sys,sysctl,tracepoint,tsacct,
-  #   umh,up,watchdog_hld}.c (25 files).
+  #   umh,up,watchdog_hld}.c (24 files).
+  # audit.c is excluded: its stable change renames audit_send_list() to
+  # audit_send_list_thread() and updates auditfilter.c; auditfilter.c was
+  # dropped, so unpatched auditfilter.c needs the old audit_send_list().
   # Excluded after run55 compile errors (need helpers from other stable parts):
   #   auditfilter.c (audit_send_list_thread decl), compat.c (user_access_begin
   #   3-arg), cred.c (atomic_long_t), fork.c (hugetlb_count_init/oom_adj_mutex/
