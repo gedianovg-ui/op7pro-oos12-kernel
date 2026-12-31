@@ -591,7 +591,7 @@ GNU patch отказывается патчить файлы через симл
 
 ## TitanTune (KernelSU-модуль + приложение)
 
-`titan-tune/` — отдельный KernelSU-модуль `TitanTune` (id `titantune`), который:
+`titan-tune/` — отдельный KernelSU-модуль `TitanTune` v1.1 (id `titantune`), который:
 - применяет прежние runtime-тюнинги (`dm-* read_ahead=2048`, `kswapd_threads=2`,
   `watermark_scale_factor=10`) вместо `extras/99-titan-tunables.sh`;
 - автоматически устанавливает приложение `com.titan.tune` (TitanTune APK: Rust-ядро
@@ -600,13 +600,14 @@ GNU patch отказывается патчить файлы через симл
   не-батарейные thermal-зоны (`mode=disabled`, fallback — подъём trip-точек до
   110/120 °C), `msm_thermal`, `core_ctl`, ограничения `scaling_max_freq`,
   KGSL `thermal_pwrlevel`/`max_pwrlevel`/`min_pwrlevel`, остановка
-  `thermal-engine`/thermal-сервисов. **Батарея/зарядка/BCL остаются по стоку**,
-  LMH аппаратный и из AP не отключается (отражается в статусе);
+  `thermal-engine`/`vendor.thermal-engine`/`thermal_top`. **Батарея/зарядка/BCL/
+  PMIC/SOC остаются по стоку**, Thermal HAL не трогается, LMH аппаратный и из AP
+  не отключается (отражается в статусе);
 - фоновый демон переприменяет настройки каждые 15 с (OPlus/init могут
   перезаписывать sysfs), при выключении восстанавливает исходные значения из
   бэкапа.
 
-Сборка: `bash titan-tune/build.sh` → `titan-tune/dist/TitanTune-v1.0.zip`
+Сборка: `bash titan-tune/build.sh` → `titan-tune/dist/TitanTune-v1.1.zip`
 (в `.gitignore`; собранный файл кладётся в `Downloads`). Подробности —
 `titan-tune/README.md`.
 

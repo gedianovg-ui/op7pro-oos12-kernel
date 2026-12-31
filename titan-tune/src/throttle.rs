@@ -15,7 +15,7 @@ const STATUS_FILE: &str = "/data/adb/titantune/status.txt";
 const PID_FILE: &str = "/data/adb/titantune/daemon.pid";
 const APP_FILES_DIR: &str = "/data/user/0/com.titan.tune/files";
 
-const VERSION: &str = "1.0";
+const VERSION: &str = "1.1";
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
@@ -170,9 +170,14 @@ fn set_sysfs(p: &Path, val: &str, backup: &mut Backup) -> bool {
 
 fn is_battery_type(t: &str) -> bool {
     let l = t.to_lowercase();
-    ["batt", "charg", "bcl", "pm8150b", "ibat", "vbat", "bms", "usb"]
-        .iter()
-        .any(|k| l.contains(k))
+    if l == "soc" {
+        return true;
+    }
+    [
+        "batt", "charg", "bcl", "pm8150", "ibat", "vbat", "bms", "usb", "wp-therm",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
 }
 
 struct ZoneResult {
@@ -367,8 +372,14 @@ fn scan_rc_dir(dir: &Path, out: &mut Vec<(String, String)>, depth: usize) {
                     if let Some(rest) = l.strip_prefix("service ") {
                         let mut it = rest.split_whitespace();
                         if let (Some(name), Some(path)) = (it.next(), it.next()) {
-                            let lower = path.to_lowercase();
-                            if lower.contains("thermal")
+                            let lname = name.to_lowercase();
+                            let lpath = path.to_lowercase();
+                            // Stop thermal-engine / thermal_top / OPlus thermal
+                            // managers, but keep Thermal HAL services (they only
+                            // report temperatures to the framework).
+                            let is_hal = lname.contains("hal") || lpath.contains("/bin/hw/");
+                            if (lname.contains("thermal") || lpath.contains("thermal"))
+                                && !is_hal
                                 && name != "titantune"
                                 && !out.iter().any(|(n, _)| n == name)
                             {
@@ -451,6 +462,8 @@ fn stop_thermal_services() -> Vec<String> {
         "thermald",
         "oplus_thermal",
         "qti_thermal",
+        "thermal_top",
+        "autochmod.sh thermal",
     ]);
     names
 }

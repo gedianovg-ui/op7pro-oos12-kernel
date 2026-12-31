@@ -27,7 +27,9 @@ pub extern "system" fn Java_com_titan_tune_MainActivity_nativeSync(
 }
 
 fn run_helper(arg: &str) -> i32 {
-    let cmd = format!("{} {}", HELPER, arg);
+    // KernelSU may extract module files without the exec bit, so make the
+    // helper executable first (we are already running through su here).
+    let cmd = format!("chmod 755 {} 2>/dev/null; {} {}", HELPER, HELPER, arg);
     let su = if std::path::Path::new("/system/bin/su").exists() {
         "/system/bin/su"
     } else {

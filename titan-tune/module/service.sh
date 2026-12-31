@@ -5,12 +5,14 @@
 #  * restarts the throttle daemon when throttle state is ON
 
 MODDIR=${0%/*}
+# KernelSU extracts zip files without exec bits; restore them before use.
+chmod 755 "$MODDIR/bin/titan-tuned" "$MODDIR/service.sh" "$MODDIR/uninstall.sh" 2>/dev/null
 DATA=/data/adb/titantune
 PUB=/data/local/tmp/titantune
 LOG=/data/local/tmp/titantune.log
 HELPER="$MODDIR/bin/titan-tuned"
 PKG=com.titan.tune
-WANT_VER=1
+WANT_VER=2
 
 export PATH=/system/bin:/system/xbin:/vendor/bin:$PATH
 

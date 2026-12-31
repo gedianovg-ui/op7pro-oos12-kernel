@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build TitanTune: Rust helper + JNI lib, minimal Android app shell (APK),
-# and the KernelSU module zip (dist/TitanTune-v1.0.zip).
+# and the KernelSU module zip (dist/TitanTune-v1.1.zip).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -48,7 +48,7 @@ echo "[3/5] apk compile/link"
   --java "$(w "$B/gen")" \
   "$(w "$B/res.zip")" \
   --min-sdk-version 31 --target-sdk-version 31 \
-  --version-code 1 --version-name 1.0
+  --version-code 2 --version-name 1.1
 
 "$JAVAC" -encoding UTF-8 -source 8 -target 8 \
   -bootclasspath "$AJAR_WIN" -classpath "$AJAR_WIN" \
@@ -86,7 +86,7 @@ cp "$ROOT/module/module.prop" "$ROOT/module/service.sh" "$ROOT/module/uninstall.
 cp "$ROOT/target/aarch64-linux-android/release/titan-tuned" "$M/bin/"
 cp "$B/TitanTune.apk" "$M/app/"
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/TitanTune-v1.0.zip"
+OUT="$ROOT/dist/TitanTune-v1.1.zip"
 python pack.py module "$(w "$M")" "$(w "$OUT")"
 ls -l "$OUT" "$B/TitanTune.apk" "$ROOT/target/aarch64-linux-android/release/titan-tuned"
 sha256sum "$OUT" "$B/TitanTune.apk"

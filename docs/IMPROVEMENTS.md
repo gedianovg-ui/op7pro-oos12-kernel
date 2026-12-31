@@ -879,3 +879,27 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
 - **Проверка**: APK подписан и проходит `apksigner verify` (v3), ELF AArch64 с
   зависимостями только `libc.so`/`libdl.so`, JNI-символы на месте; установка и
   проверка на устройстве — после подключения телефона.
+
+### 12.1. TitanTune v1.1: проверка на устройстве и исправления (31.12.2026)
+Установлен на run48 (KernelSU). Выявлено и исправлено:
+- **Код 126 в приложении**: KernelSU распаковывает модуль без exec-бита
+  (`bin/titan-tuned` и `service.sh` = 0644). Исправлено: `chmod 755` в начале
+  `service.sh` и в JNI-команде (`su -c "chmod 755 …; titan-tuned on|off|sync"`);
+  `versionCode` поднят до 2 (v1.1).
+- **Фильтр батареи**: в v1.0 не ловились `pm8150_tz`, `pm8150l_*`, `soc`, `wp-therm`
+  → добавлены (`pm8150`, `soc`, `wp-therm`), теперь 22 зоны остаются штатными.
+- **Thermal HAL**: v1.0 останавливал `android.thermal-hal` и
+  `thermal_mnt_hal_service` (лишнее, init перезапускал HAL) → исключены
+  (`hal`/`/bin/hw/`); останавливаются `thermal-engine`, `vendor.thermal-engine`,
+  `thermal_top`; добиваются процессы `thermal-engine`, `thermal_top`,
+  `autochmod.sh thermal`.
+Проверка на устройстве: 81 зона — 59 `mode=disabled` (`skin-therm`, `msm-therm`,
+`gpuss-*`, `cpu-*-step/usr`, `lmh-dcvs-*` и др.), 22 оставлены (`pm8150*`,
+`pm8150b-ibat/vbat/bcl`, `pm8150l-*`, `soc`, `wp-therm`, `bms`, `battery`),
+`trips_raised=0`; `core_ctl` 0 (cpu0/4/7), 8 CPU online; `scaling_max_freq` =
+`cpuinfo_max_freq` (policy0/4/7); KGSL `thermal_pwrlevel=0`, `max_pwrlevel=0`,
+`min_pwrlevel=4`; `thermal-engine` (2 процесса) и `thermal_top` остановлены,
+Thermal HAL работают; `on`/`off` восстанавливают/применяют; после ребута
+состояние `on` сохранилось, демон поднялся (переприменение каждые 15 с,
+`updated` меняется), тюнинги `dm-0/dm-2=2048`, `kswapd=2`, `wsf=10` применены,
+APK v1.1 установлен, приложение открывается и показывает `STATE: ON`.
