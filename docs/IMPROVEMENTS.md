@@ -1107,3 +1107,12 @@ run59 упал на 7 файлах (все — нехватка companion-изм
 **Исправлено:** `0028` = 50 файлов; новый `0029` = 17 файлов (14.2 КБ),
 dry-run `--fuzz=0` OK, `include/net/sock.h` проверен последовательно после
 `0021`. Следующая сборка — **run60**.
+
+### 11.12.1. run60: одна ошибка — inet_connection_sock.c
+run60 дошёл до конца net/ и упал только на `net/ipv4/inet_connection_sock.c:785`:
+`inet_ehash_insert(req_to_sk(req), NULL)` — `too few arguments, expected 3, have 2`.
+Причина: в `0029` из патча `4.14.276-277` был взят `include/net/inet_hashtables.h`
+(новая 3-аргументная сигнатура `inet_ehash_insert/nolisten`), но пропущен
+companion-файл `net/ipv4/inet_connection_sock.c` из того же патча.
+**Исправлено:** ханк добавлен в `0029` (18 файлов), dry-run `--fuzz=0` OK.
+Следующая сборка — **run61**.
