@@ -529,7 +529,10 @@ readback возвращает старые значения и на старте
   упала на 6 файлах (`fork`, `cred`, `module`, `compat`, `smpboot`,
   `auditfilter`), они убраны (25 файлов, §11.10.1); run56 был случайно запущен
   со `stage=stock` и упал на линковке `audit_send_list` (`audit.c` тоже убран,
-  24 файла, §11.10.2); **run57 = пересборка `stage=susfs` с исправленным `0027`**.
+  24 файла, §11.10.2); **run57 = пересборка `stage=susfs` с исправленным `0027`** —
+  завис на логотипе OnePlus (частичный kthread-патч без smpboot/заголовка),
+  `kthread.c` убран из `0027` (23 файла, §11.10.3); **run58 = пересборка с
+  исправленным `0027`**.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -588,7 +591,7 @@ patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch # бэкпорт
 patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт stable 4.14.180→336, часть 7: SCTP (15 файлов; без sctp/ipv6.c и inet6_sock_destruct — отложены до IPv6-части)
 patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch # бэкпорт stable 4.14.180→336, часть 8: остатки ext4 (super.c recovery/journal error paths, page-io.c bounce page, inode.c write_end)
 patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch # бэкпорт stable 4.14.180→336, часть 9: fs (aio, attr, binfmt_elf, binfmt_misc, buffer, coredump, direct-io, inode, libfs, pipe, pnode, xattr)
-patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch # бэкпорт stable 4.14.180→336, часть 10: kernel/ipc (24 файла: audit_fsnotify/audit_watch/auditsc, kprobes, kthread, smp, sysctl, tracepoint, umh и др. + ipc/util)
+patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch # бэкпорт stable 4.14.180→336, часть 10: kernel/ipc (23 файла: audit_fsnotify/audit_watch/auditsc, kprobes, smp, sysctl, tracepoint, umh и др. + ipc/util)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)
