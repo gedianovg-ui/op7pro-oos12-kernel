@@ -581,9 +581,13 @@ apply_build_fixes() {
   )
   # Backport part 10: core kernel/ipc fixes from stable 4.14.180 -> 4.14.336
   #   ipc/util.c + kernel/{acct,async,audit_fsnotify,audit_watch,
-  #   auditsc,extable,kexec_core,kexec_file,kprobes,kthread,padata,
+  #   auditsc,extable,kexec_core,kexec_file,kprobes,padata,
   #   pid_namespace,profile,reboot,relay,smp,sys,sysctl,tracepoint,tsacct,
-  #   umh,up,watchdog_hld}.c (24 files).
+  #   umh,up,watchdog_hld}.c (23 files).
+  # kthread.c is excluded: its stable change (4.14.219-220) moves
+  # KTHREAD_IS_PER_CPU out of kthread_create_on_cpu() and relies on
+  # kthread_set_per_cpu() in smpboot.c + include/linux/kthread.h; OPlus
+  # kthread.c is already modified, so keep OPlus kthread.c/smpboot.c pair as is.
   # audit.c is excluded: its stable change renames audit_send_list() to
   # audit_send_list_thread() and updates auditfilter.c; auditfilter.c was
   # dropped, so unpatched auditfilter.c needs the old audit_send_list().

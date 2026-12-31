@@ -1050,3 +1050,20 @@ run56 был запущен с **`stage=stock`** (в логе `Stage: stock (sta
 **Исправлено:** `kernel/audit.c` тоже убран из `0027` (осталось 24 файла,
 36.5 КБ), dry-run `--fuzz=0` OK; старые `audit.c`/`auditfilter.c` согласованы.
 Следующая сборка — **run57, обязательно `stage=susfs`**.
+
+### 11.10.3. run57: зависание на логотипе OnePlus (до bootanim)
+run57 (0027: 24 файла) не загрузился: зависание на статичном логотипе, до
+bootanim. Наиболее вероятная причина — частично применённый stable-патч
+`4.14.219-220`: он меняет API per-cpu kthread (`kthread_create_on_cpu()` больше
+не ставит `KTHREAD_IS_PER_CPU`, вместо этого `smpboot.c` должен вызывать
+`kthread_set_per_cpu()` из `include/linux/kthread.h`). В `0027` попал только
+`kernel/kthread.c`, а `kernel/smpboot.c` был исключён ранее (ошибка компиляции
+из-за отсутствия объявления) и `include/linux/kthread.h` не добавлялся — в
+итоге per-cpu smpboot-потоки остались без флага, что ломает hotplug/park при
+загрузке. Плюс `kernel/kthread.c` в OPlus уже модифицирован относительно
+4.14.180.
+**Исправлено:** `kernel/kthread.c` убран из `0027` (осталось 23 файла,
+31.4 КБ), пара `kthread.c`/`smpboot.c` остаётся в OPlus-состоянии; dry-run
+`--fuzz=0` OK. Следующая сборка — **run58**. Если снова зависнет — бисекция
+оставшихся 23 файлов (первыми проверяем OPlus-модифицированные `smp.c`,
+`sys.c`, `sysctl.c`).
