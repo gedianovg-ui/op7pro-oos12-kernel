@@ -624,6 +624,25 @@ apply_build_fixes() {
       warn "stable backport part 11 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 12: dependency closure for IPv6/SCTP (part 11):
+  #   include/linux/skbuff.h + net/core/skbuff.c (skb_list_walk_safe,
+  #     skb_mark_not_on_list), include/net/sock.h (skb_clone_and_charge_r),
+  #   include/linux/icmpv6.h + include/net/icmp.h + net/ipv4/icmp.c
+  #     (__icmpv6_send / ip6_icmp_send_t), include/net/udp.h + udplite.h +
+  #     net/ipv4/udp.c + udplite.c + net/dccp/{dccp.h,proto.c} (udp_destruct_common),
+  #   include/net/inet_hashtables.h + net/ipv4/inet_hashtables.c + tcp_ipv4.c +
+  #     net/dccp/ipv4.c (inet_ehash_nolisten 3-arg), drivers/soc/qcom/qmi_rmnet.c
+  #     (explicit <linux/icmpv6.h> include).
+  log "Applying stable 4.14.180->336 backport part 12 (0029: ipv6 deps)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0029-stable-4.14.180-336-backport-part12-ipv6-deps.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 12 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 12 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

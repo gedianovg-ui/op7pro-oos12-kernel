@@ -1358,17 +1358,6 @@
  		ma_put(i);
  		write_lock_bh(&idev->lock);
  	}
---- a/net/ipv6/netfilter/nf_socket_ipv6.c
-+++ b/net/ipv6/netfilter/nf_socket_ipv6.c
-@@ -135,8 +135,6 @@
- 			thoff + sizeof(*hp);
- 
- 	} else if (tproto == IPPROTO_ICMPV6) {
--		struct ipv6hdr ipv6_var;
--
- 		if (extract_icmp6_fields(skb, thoff, &tproto, &saddr, &daddr,
- 					 &sport, &dport, &ipv6_var))
- 			return NULL;
 --- a/net/ipv6/netfilter/nft_dup_ipv6.c
 +++ b/net/ipv6/netfilter/nft_dup_ipv6.c
 @@ -16,8 +16,8 @@

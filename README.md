@@ -533,7 +533,10 @@ readback возвращает старые значения и на старте
   завис на логотипе OnePlus (частичный kthread-патч без smpboot/заголовка),
   `kthread.c` убран из `0027` (23 файла, §11.10.3); **run58 = пересборка с
   исправленным `0027`** — загрузился, проверен. **run59 = часть 11** (патч
-  `0028`: IPv6-группа + хвосты SCTP, 51 файл; §11.11).
+  `0028`: IPv6-группа + хвосты SCTP) — упала на 7 файлах из-за недостающих
+  хелперов (skb_list_walk_safe, skb_clone_and_charge_r, udp_destruct_common,
+  __icmpv6_send, inet_ehash_nolisten, ipv6_var, icmp6_hdr); добавлен патч
+  `0029` с зависимостями (17 файлов, §11.12); **run60 = пересборка**.
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -593,7 +596,8 @@ patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch # бэкпорт
 patches/4.14/0025-stable-4.14.180-336-backport-part8-ext4-leftovers.patch # бэкпорт stable 4.14.180→336, часть 8: остатки ext4 (super.c recovery/journal error paths, page-io.c bounce page, inode.c write_end)
 patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch # бэкпорт stable 4.14.180→336, часть 9: fs (aio, attr, binfmt_elf, binfmt_misc, buffer, coredump, direct-io, inode, libfs, pipe, pnode, xattr)
 patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch # бэкпорт stable 4.14.180→336, часть 10: kernel/ipc (23 файла: audit_fsnotify/audit_watch/auditsc, kprobes, smp, sysctl, tracepoint, umh и др. + ipc/util)
-patches/4.14/0028-stable-4.14.180-336-backport-part11-ipv6-sctp.patch # бэкпорт stable 4.14.180→336, часть 11: IPv6-группа (51 файл: ipv6_sockglue, af_inet6, route, tcp_ipv6, udp, dccp/ipv6, l2tp_ip6, sctp/ipv6 + socket.c destructor)
+patches/4.14/0028-stable-4.14.180-336-backport-part11-ipv6-sctp.patch # бэкпорт stable 4.14.180→336, часть 11: IPv6-группа (50 файлов; nf_socket_ipv6.c исключён)
+patches/4.14/0029-stable-4.14.180-336-backport-part12-ipv6-deps.patch # бэкпорт stable 4.14.180→336, часть 12: зависимости IPv6 (skbuff, sock, icmpv6, udp, inet_hashtables, qmi_rmnet include)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)

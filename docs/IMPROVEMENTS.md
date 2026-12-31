@@ -1087,3 +1087,23 @@ bootanim. Наиболее вероятная причина — частичн�
 269-270), `ndisc.c` (322-323), `nf_socket_ipv6.c` (246-247, 321-322), `udp.c`
 (313-314) — применены все остальные хунки; если компиляция упадёт, поправим
 пачкой по логу.
+
+### 11.12. run59: ошибки сборки IPv6-группы и закрытие зависимостей (0029)
+run59 упал на 7 файлах (все — нехватка companion-изменений):
+- `ip6_output.c` — `skb_list_walk_safe`, `skb_mark_not_on_list` →
+  `include/linux/skbuff.h` + `net/core/skbuff.c` (4.14.216-217);
+- `tcp_ipv6.c` — `inet_ehash_nolisten` 3 арг. и `skb_clone_and_charge_r` →
+  `include/net/inet_hashtables.h`, `net/ipv4/inet_hashtables.c`, `tcp_ipv4.c`,
+  `net/dccp/ipv4.c` (4.14.276-277) и `include/net/sock.h` (4.14.305-306);
+- `udp.c` — `udp_destruct_common` → `include/net/udp.h`, `udplite.h`,
+  `net/ipv4/udp.c`, `udplite.c`, `net/dccp/{dccp.h,proto.c}` (4.14.313-314);
+- `icmp.c`/`ip6_icmp.c` — `__icmpv6_send`/`ip6_icmp_send_t` →
+  `include/linux/icmpv6.h`, `include/net/icmp.h`, `net/ipv4/icmp.c`
+  (4.14.222-223);
+- `qmi_rmnet.c` — `icmp6_hdr` (транзитивный include пропал после правки
+  `include/linux/ipv6.h`) → добавлен явный `#include <linux/icmpv6.h>`;
+- `nf_socket_ipv6.c` — `ipv6_var` (не легли секции 246-247/321-322 на
+  OPlus-контекст) → файл исключён из `0028` (остаётся сток OPlus).
+**Исправлено:** `0028` = 50 файлов; новый `0029` = 17 файлов (14.2 КБ),
+dry-run `--fuzz=0` OK, `include/net/sock.h` проверен последовательно после
+`0021`. Следующая сборка — **run60**.
