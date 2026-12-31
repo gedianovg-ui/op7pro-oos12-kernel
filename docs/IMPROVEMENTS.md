@@ -842,3 +842,40 @@ v4.14.180 upstream: `PRISTINE`), и одним патчем `0018` примен�
 `inet6_connection_sock.c`, `syncookies.c`, `anycast.c`, `net/dccp/ipv6.c`,
 `net/l2tp/l2tp_ip6.c`, `net/sctp/ipv6.c` — часть из них модифицирована OPlus
 (ip6_output.c 48 строк, route.c 57), риск и объём высокие; отложено отдельно.
+
+## 12. TitanTune: KernelSU-модуль + Rust-APK отключения троттлинга (31.12.2026)
+
+Реализовано в `titan-tune/` (id модуля `titantune`, версия v1.0):
+- **Модуль**: `module.prop`, `service.sh` (ждёт `sys.boot_completed`, применяет
+  прежние runtime-тюнинги `dm-* read_ahead=2048`, `kswapd_threads=2`,
+  `watermark_scale_factor=10` с повтором через 45 с; автоустанавливает APK
+  `com.titan.tune` через `pm install -r`; при `state=on` сбрасывает бэкап и
+  запускает демон), `uninstall.sh` (возврат стока, удаление APK и состояния),
+  `bin/titan-tuned` (Rust, aarch64, 372 КБ, только libc/libdl),
+  `app/TitanTune.apk` (193 КБ).
+- **Rust-логика** (`src/throttle.rs`): отключение не-батарейных thermal-зон
+  (`mode=disabled`, fallback — подъём trip-точек: passive/active/hot → 110 °C,
+  critical → 120 °C), `msm_thermal.enabled=N`, `core_ctl.enable=0` + online всех
+  CPU, `scaling_max_freq=cpuinfo_max_freq` для всех policy, KGSL
+  `thermal_pwrlevel=0`/`max_pwrlevel=0`/`min_pwrlevel=num-1`, остановка
+  init-сервисов с `thermal` в пути (`thermal-engine` и т.п.) и добивание
+  оставшихся процессов. Батарейные/зарядные/BCL-зоны (`batt*`, `charg*`, `bcl*`,
+  `pm8150b*`, `ibat*`, `vbat*`, `bms*`, `usb*`) не трогаются; LMH — аппаратный,
+  в статусе `hardware-managed`.
+- **Бэкап/восстановление**: при включении сохраняются исходные значения в
+  `/data/adb/titantune/backup.tsv` (сброс на каждой загрузке в `service.sh`),
+  при выключении восстанавливаются, thermal-сервисы запускаются обратно.
+- **Демон** (`titan-tuned daemon`) переприменяет настройки каждые 15 с и пишет
+  статус в `/data/adb/titantune/status.txt` + зеркала в `/data/local/tmp/titantune/`
+  и `files/` приложения; состояние — `on`/`off` в `/data/adb/titantune/state`.
+- **APK**: Java-оболочка (`MainActivity`, один `Switch`, без AndroidX) + Rust
+  `libtitan_tune.so` (JNI: `nativeSetEnabled`, `nativeSync`, `nativeModulePresent`;
+  вызывает `su -c /data/adb/modules/titantune/bin/titan-tuned on|off|sync`).
+  Подпись v3 dev-ключом `keystore/titantune.jks` (pass `android`).
+- **Сборка**: `titan-tune/build.sh` (Rust через NDK clang 26, `aapt2`/`javac`/`d8`/
+  `zipalign`/`apksigner` из build-tools 34, JDK 11, Python `pack.py`), результат —
+  `titan-tune/dist/TitanTune-v1.0.zip` (382 КБ, 5 файлов: `module.prop`,
+  `service.sh`, `uninstall.sh`, `bin/titan-tuned`, `app/TitanTune.apk`).
+- **Проверка**: APK подписан и проходит `apksigner verify` (v3), ELF AArch64 с
+  зависимостями только `libc.so`/`libdl.so`, JNI-символы на месте; установка и
+  проверка на устройстве — после подключения телефона.

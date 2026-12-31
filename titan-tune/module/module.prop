@@ -1,0 +1,6 @@
+id=titantune
+name=TitanTune
+version=v1.0
+versionCode=1
+author=gedianovu-ui
+description=Titan Hybrid Kernel runtime tunables (read_ahead=2048, kswapd_threads=2, watermark_scale_factor=10) + thermal throttle control app (Rust core). Installs TitanTune app automatically. Battery/charger throttling stays stock.

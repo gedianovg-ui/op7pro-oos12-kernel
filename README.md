@@ -566,7 +566,8 @@ patches/4.14/0019-stable-4.14.180-336-backport-part2-bluetooth-signalfd.patch # 
 patches/4.14/0020-stable-4.14.180-336-backport-part3.patch # бэкпорт stable 4.14.180→336, часть 3: af_netlink, rtnetlink, sch_qfq/fq_codel, seccomp, ipc/shm, fib_frontend/fib_rules
 patches/4.14/0021-stable-4.14.180-336-backport-part4-af-packet.patch # бэкпорт stable 4.14.180→336, часть 4: AF_PACKET + packet/internal.h, diag.c, packet_type.af_packet_net, skb_setup_tx_timestamp
 patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch # бэкпорт stable 4.14.180→336, часть 5: ext4 xattr (xattr.c/xattr.h/acl.h + I_DATA_SEM_EA)
-extras/99-titan-tunables.sh               # runtime-тюнинги (read_ahead dm-* 2048, kswapd_threads=2, watermark_scale_factor=10) → /data/adb/service.d/
+extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
+titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)
 ```
 
@@ -587,6 +588,27 @@ dist/                                     # артефакты (в .gitignore)
 Vendor-фикс накладывается отдельным патчем прямо на `tree/vendor/...`, потому что
 GNU patch отказывается патчить файлы через симлинк-каталог. Сборка запускается с
 `make -k`, чтобы за один прогон в логе были видны все ошибки компиляции.
+
+## TitanTune (KernelSU-модуль + приложение)
+
+`titan-tune/` — отдельный KernelSU-модуль `TitanTune` (id `titantune`), который:
+- применяет прежние runtime-тюнинги (`dm-* read_ahead=2048`, `kswapd_threads=2`,
+  `watermark_scale_factor=10`) вместо `extras/99-titan-tunables.sh`;
+- автоматически устанавливает приложение `com.titan.tune` (TitanTune APK: Rust-ядро
+  `titan-tuned` + минимальная Java-оболочка, один переключатель);
+- по переключателю отключает троттлинг насколько это возможно из userspace:
+  не-батарейные thermal-зоны (`mode=disabled`, fallback — подъём trip-точек до
+  110/120 °C), `msm_thermal`, `core_ctl`, ограничения `scaling_max_freq`,
+  KGSL `thermal_pwrlevel`/`max_pwrlevel`/`min_pwrlevel`, остановка
+  `thermal-engine`/thermal-сервисов. **Батарея/зарядка/BCL остаются по стоку**,
+  LMH аппаратный и из AP не отключается (отражается в статусе);
+- фоновый демон переприменяет настройки каждые 15 с (OPlus/init могут
+  перезаписывать sysfs), при выключении восстанавливает исходные значения из
+  бэкапа.
+
+Сборка: `bash titan-tune/build.sh` → `titan-tune/dist/TitanTune-v1.0.zip`
+(в `.gitignore`; собранный файл кладётся в `Downloads`). Подробности —
+`titan-tune/README.md`.
 
 ## Источники
 

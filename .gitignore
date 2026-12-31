@@ -2,3 +2,6 @@ dist/
 kernel-work/
 .cache/
 *.log
+titan-tune/target/
+titan-tune/build/
+titan-tune/dist/

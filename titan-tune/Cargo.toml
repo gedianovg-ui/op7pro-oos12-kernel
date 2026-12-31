@@ -1,0 +1,20 @@
+[package]
+name = "titan-tune"
+version = "1.0.0"
+edition = "2021"
+description = "TitanTune thermal throttle control for Titan Hybrid Kernel (OnePlus 7 Pro, OOS 12.1)"
+
+[lib]
+name = "titan_tune"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "titan-tuned"
+path = "src/bin/titan-tuned.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
