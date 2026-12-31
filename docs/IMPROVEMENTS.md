@@ -1024,3 +1024,17 @@ run53 упал на двух файлах:
 Исключено: `kernel/elfcore.c` (stable 4.14.220-221 удаляет файл — пропущено),
 `kernel/{cpu,cpu_pm,exit,futex,panic,signal,workqueue}.c` (ханки не легли с
 `--fuzz=0`; вернём отдельно). Дальше — часть 11: `mm/*` + остатки kernel.
+
+### 11.10.1. run55: ошибки сборки kernel/ipc-батча и исправление 0027
+run55 упал на 6 файлах (остальные 25 собрались):
+- `kernel/fork.c` — `hugetlb_count_init`, `oom_adj_mutex`, `MMF_MULTIPROCESS`
+  (нужны mm/hugetlb и include/linux/sched.h из других stable-частей);
+- `kernel/cred.c` — `atomic_t` vs `atomic_long_t` (нужен переход счётчиков
+  `struct cred` на `atomic_long_t` в `include/linux/cred.h`);
+- `kernel/smpboot.c` — `kthread_set_per_cpu` без объявления в заголовке;
+- `kernel/module.c` — конфликт с `0003` и отсутствующие `enum mod_license`/
+  `symsearch.license` из `include/linux/module.h`;
+- `kernel/compat.c` — `user_access_begin` с 3 аргументами (нужен stable-патч
+  `uaccess`), `kernel/auditfilter.c` — `audit_send_list_thread` без объявления.
+**Исправлено:** все 6 файлов убраны из `0027`; осталось 25 файлов (44.9 КБ),
+dry-run `--fuzz=0` OK. Следующая сборка — **run56**.

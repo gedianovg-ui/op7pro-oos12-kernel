@@ -581,12 +581,15 @@ apply_build_fixes() {
   )
   # Backport part 10: core kernel/ipc fixes from stable 4.14.180 -> 4.14.336
   #   ipc/util.c + kernel/{acct,async,audit,audit_fsnotify,audit_watch,
-  #   auditfilter,auditsc,compat,cred,extable,fork,kexec_core,kexec_file,
-  #   kprobes,kthread,module,padata,pid_namespace,profile,reboot,relay,smp,
-  #   smpboot,sys,sysctl,tracepoint,tsacct,umh,up,watchdog_hld}.c
-  # module.c (after 0003), sys.c/reboot.c (before 0008/0009) verified to apply.
-  # Excluded: kernel/elfcore.c (deleted by stable 4.14.220-221),
-  #   kernel/{cpu,cpu_pm,exit,futex,panic,signal,workqueue}.c (hunks failed).
+  #   auditsc,extable,kexec_core,kexec_file,kprobes,kthread,padata,
+  #   pid_namespace,profile,reboot,relay,smp,sys,sysctl,tracepoint,tsacct,
+  #   umh,up,watchdog_hld}.c (25 files).
+  # Excluded after run55 compile errors (need helpers from other stable parts):
+  #   auditfilter.c (audit_send_list_thread decl), compat.c (user_access_begin
+  #   3-arg), cred.c (atomic_long_t), fork.c (hugetlb_count_init/oom_adj_mutex/
+  #   MMF_MULTIPROCESS), module.c (mod_license/symsearch + 0003), smpboot.c
+  #   (kthread_set_per_cpu decl); plus elfcore.c (deleted upstream) and
+  #   cpu/cpu_pm/exit/futex/panic/signal/workqueue (hunks failed).
   log "Applying stable 4.14.180->336 backport part 10 (0027: kernel+ipc)"
   (
     cd "$KERNEL_SRC"
