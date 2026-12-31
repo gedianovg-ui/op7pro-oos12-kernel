@@ -1116,3 +1116,14 @@ run60 дошёл до конца net/ и упал только на `net/ipv4/in
 companion-файл `net/ipv4/inet_connection_sock.c` из того же патча.
 **Исправлено:** ханк добавлен в `0029` (18 файлов), dry-run `--fuzz=0` OK.
 Следующая сборка — **run61**.
+
+### 11.12.2. run61: link error sctp_transport_traverse_process
+run61 скомпилировался полностью, но упал на линковке:
+`sctp_diag.o: undefined reference to sctp_transport_traverse_process`.
+Причина: при сборке `0028` секция `net/sctp/socket.c` была сгенерирована как
+diff «после 0024 → SRC+4.14.313-314» и фактически откатывала переименование
+`sctp_for_each_transport → sctp_transport_traverse_process` из `0024`.
+**Исправлено:** секция `socket.c` в `0028` пересобрана как diff
+«после 0024 → после 0024 + 2 ханка `sctp_v6_destruct_sock`/`sctp_v6_init_sock`»
+(всего 2 ханка, 868 байт); проверено последовательно: `0024` → `0028`
+(`traverse` на месте, `old` = 0). Следующая сборка — **run62**.
