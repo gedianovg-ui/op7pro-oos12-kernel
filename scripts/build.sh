@@ -607,6 +607,23 @@ apply_build_fixes() {
       warn "stable backport part 10 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 11: IPv6 group + SCTP IPv6/destructor leftovers from stable
+  # 4.14.180 -> 4.14.336: include/{linux,net}/ipv6.h, include/net/addrconf.h,
+  # net/ipv6/* (incl. ipv6_sockglue, af_inet6 inet6_sock_destruct, anycast,
+  # route, tcp_ipv6, udp, raw, ...), net/dccp/ipv6.c, net/l2tp/l2tp_ip6.c,
+  # net/sctp/ipv6.c + net/sctp/socket.c destructor hunks.
+  # Built incrementally on top of 0018-0027 (esp6/ip6_tunnel/ip6_tables/sit
+  # had no new changes; socket.c applies after 0024).
+  log "Applying stable 4.14.180->336 backport part 11 (0028: ipv6 + sctp leftovers)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0028-stable-4.14.180-336-backport-part11-ipv6-sctp.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 11 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 11 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

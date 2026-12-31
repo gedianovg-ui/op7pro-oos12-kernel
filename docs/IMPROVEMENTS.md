@@ -1067,3 +1067,23 @@ bootanim. Наиболее вероятная причина — частичн�
 `--fuzz=0` OK. Следующая сборка — **run58**. Если снова зависнет — бисекция
 оставшихся 23 файлов (первыми проверяем OPlus-модифицированные `smp.c`,
 `sys.c`, `sysctl.c`).
+
+### 11.11. Бэкпорт stable — часть 11 (патч 0028: IPv6 + SCTP-хвосты)
+51 файл, 68.3 КБ; построен инкрементально поверх 0018–0027 (dry-run на
+дереве OPlus без учёта 0018–0027 даёт «reversed» только для `net/sctp/socket.c`,
+что ожидаемо; последовательно после 0024 применяется без ошибок). Внутри:
+- `include/linux/ipv6.h`, `include/net/ipv6.h`, `include/net/addrconf.h`;
+- `net/ipv6/*` — 45 файлов: `ipv6_sockglue.c` (`__ipv6_sock_ac_close`,
+  `inet6_cleanup_sock`), `af_inet6.c` (`inet6_sock_destruct`), `route.c`,
+  `ip6_output.c`, `tcp_ipv6.c`, `udp.c`, `raw.c`, `datagram.c`, `anycast.c`,
+  `syncookies.c`, `ip6_input.c`, `addrconf.c`, `icmp.c`, `mcast.c`, `ip6_gre.c`,
+  `ip6_tunnel.c` (без новых изменений), `sit.c` (без новых), `esp6.c` (без
+  новых), `netfilter/*`, `ila/*`, `seg6*`, `ping.c`, `reassembly.c`, `xfrm6*`;
+- `net/dccp/ipv6.c`, `net/l2tp/l2tp_ip6.c`;
+- `net/sctp/ipv6.c` (4-арг. `ip6_dst_lookup_flow`; секция 239-240 пропущена —
+  уже в OPlus) и `net/sctp/socket.c` (`sctp_v6_destruct_sock` /
+  `sctp_v6_init_sock` / `inet6_sock_destruct`).
+Ожидаемые ошибки сборки из-за OPlus-контекста: `ip6_output.c` (1 секция
+269-270), `ndisc.c` (322-323), `nf_socket_ipv6.c` (246-247, 321-322), `udp.c`
+(313-314) — применены все остальные хунки; если компиляция упадёт, поправим
+пачкой по логу.
