@@ -643,6 +643,22 @@ apply_build_fixes() {
       warn "stable backport part 12 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 13 (mega): all remaining stable 4.14.180 -> 4.14.336 changes
+  # for mm/, kernel/, ipc/, security/, net/ (except ipv6/bluetooth/sctp/packet
+  # already done) and include/{linux,net,uapi/linux} headers: 772 files
+  # (523 .c + 249 headers), only files whose all sections applied cleanly with
+  # --fuzz=0; SUSFS-touched files (0008/0009) and files already covered by
+  # 0000-0029 are excluded.
+  log "Applying stable 4.14.180->336 backport part 13 (0030: mega remaining mm/kernel/net/security + headers)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0030-stable-4.14.180-336-backport-part13-mega.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 13 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 13 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

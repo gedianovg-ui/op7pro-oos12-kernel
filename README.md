@@ -540,7 +540,9 @@ readback возвращает старые значения и на старте
   `inet_connection_sock.c` (забыт companion из 4.14.276-277), добавлен в
   `0029` (18 файлов, §11.12.1); run61 упал на линковке
   `sctp_transport_traverse_process` (0028 откатывал rename из 0024), секция
-  socket.c пересобрана (§11.12.2); **run62 = пересборка**.
+  socket.c пересобрана (§11.12.2); **run62 = пересборка** — загрузился,
+  проверен (IPv6/сеть/NFC/память OK). **run63 = часть 13 (mega)** (патч `0030`:
+  772 файла, §11.13).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -602,6 +604,7 @@ patches/4.14/0026-stable-4.14.180-336-backport-part9-fs.patch # бэкпорт s
 patches/4.14/0027-stable-4.14.180-336-backport-part10-kernel-ipc.patch # бэкпорт stable 4.14.180→336, часть 10: kernel/ipc (23 файла: audit_fsnotify/audit_watch/auditsc, kprobes, smp, sysctl, tracepoint, umh и др. + ipc/util)
 patches/4.14/0028-stable-4.14.180-336-backport-part11-ipv6-sctp.patch # бэкпорт stable 4.14.180→336, часть 11: IPv6-группа (50 файлов; nf_socket_ipv6.c исключён)
 patches/4.14/0029-stable-4.14.180-336-backport-part12-ipv6-deps.patch # бэкпорт stable 4.14.180→336, часть 12: зависимости IPv6 (skbuff, sock, icmpv6, udp, inet_hashtables, qmi_rmnet include)
+patches/4.14/0030-stable-4.14.180-336-backport-part13-mega.patch # бэкпорт stable 4.14.180→336, часть 13 (mega): остальные mm/kernel/ipc/security/net + заголовки (772 файла, только чисто ложащиеся)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)
