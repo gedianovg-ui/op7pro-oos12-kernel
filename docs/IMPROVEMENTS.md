@@ -903,3 +903,25 @@ Thermal HAL работают; `on`/`off` восстанавливают/прим
 состояние `on` сохранилось, демон поднялся (переприменение каждые 15 с,
 `updated` меняется), тюнинги `dm-0/dm-2=2048`, `kswapd=2`, `wsf=10` применены,
 APK v1.1 установлен, приложение открывается и показывает `STATE: ON`.
+
+### 11.6. Бэкпорт stable — часть 6 (патч 0023: ext4)
+17 файлов, 41.8 КБ; dry-run `--fuzz=0` на дереве OPlus — OK, последовательное
+применение после `0022` — OK:
+- `fs/ext4/block_validity.c` + `ext4.h` (`ext4_inode_block_valid` вместо
+  `ext4_data_block_valid`) + две оставшиеся замены вызовов в `inode.c`;
+  вызовы в `extents.c`, `indirect.c`, `mballoc.c` обновлены их же ханками;
+- `fs/ext4/ext4_extents.h` — защита `EXT_MAX_EXTENT`/`EXT_MAX_INDEX` при
+  `eh_max == 0`;
+- `fs/ext4/extents.c` (5 секций), `mballoc.c` (9), `inline.c` (8), `ioctl.c` (4),
+  `ialloc.c` (3), `migrate.c` (3), `resize.c` (6), `indirect.c` (3), `fsmap.c` (2),
+  `extents_status.c`, `dir.c`, `file.c`, `fsync.c` — все ханки применились
+  без fuzz (OPlus-правки в этих файлах не конфликтуют);
+- `fs/ext4/ext4.h` — кроме уже применённого `I_DATA_SEM_EA`: `ext4_update_dx_flag`
+  (проверка `EXT4_INODE_INDEX`), прототип `ext4_inode_block_valid`, `1U << ...`
+  в `TEST_FLAG_VALUE`.
+Не вошло в часть 6 (OPlus-модифицированный контекст, ханки не легли с
+`--fuzz=0`; вручную/позже): остальные ханки `inode.c` (2 секции из 16:
+`I_DIRTY_INODE` и `ext4_write_end` inline-check), `namei.c` (7 из 14),
+`super.c` (1 из 11: error-path recovery), `page-io.c` (1 из 2: bounce page
+refactor). Причина отказов — OPlus-правки и отсутствующие в 4.14.180 макросы
+(`I_DIRTY_INODE` из более позднего stable).

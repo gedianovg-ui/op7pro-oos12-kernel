@@ -502,6 +502,25 @@ apply_build_fixes() {
       warn "stable backport part 5 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 6 from stable 4.14.180 -> 4.14.336 (ext4, self-contained set):
+  #   block_validity.c (+ ext4_inode_block_valid() rename in ext4.h and the two
+  #     remaining callers in inode.c; also updates callers in extents.c,
+  #     indirect.c, mballoc.c), dir.c, ext4_extents.h (EXT_MAX_EXTENT/INDEX
+  #     zero eh_max guard), extents.c, extents_status.c, file.c, fsmap.c,
+  #     fsync.c, ialloc.c, inline.c, ioctl.c, mballoc.c, migrate.c, resize.c;
+  #   ext4.h: ext4_update_dx_flag fix, ext4_inode_block_valid prototype, 1U shift.
+  # The remaining hunks for inode.c/namei.c/super.c/page-io.c that did not apply
+  # with --fuzz=0 (OPlus-modified context) are deferred to a later part.
+  log "Applying stable 4.14.180->336 backport part 6 (0023: ext4)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 6 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 6 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

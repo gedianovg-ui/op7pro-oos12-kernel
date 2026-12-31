@@ -511,7 +511,11 @@ readback возвращает старые значения и на старте
   `net/packet/internal.h`, `diag.c`, `packet_type.af_packet_net`,
   `skb_setup_tx_timestamp`; §11.4) — загрузился.
   **run48 = бэкпорт stable, часть 5** (патч `0022`: ext4 xattr — CVE-2022-1184,
-  ea_inode refcount, `EXT4_INODE_HAS_XATTR_SPACE`, `I_DATA_SEM_EA`; §11.5).
+  ea_inode refcount, `EXT4_INODE_HAS_XATTR_SPACE`, `I_DATA_SEM_EA`; §11.5) —
+  загрузился, проверен (ext4 xattr, NFC, память, тюнинги; §11.5/§12).
+  **run49 = бэкпорт stable, часть 6** (патч `0023`: ext4 — block_validity,
+  extents, mballoc, inline, ioctl, ialloc, resize, migrate, dir, file, fsync,
+  fsmap, extents_status, ext4.h + rename `ext4_inode_block_valid`; §11.6).
 - **`LOCALVERSION`**: несовпадение версии ядра со стоком ломает загрузку стоковых
   модулей (vermagic). По умолчанию форсируем `4.14.180-perf+`; сверяйте с
   `uname -a` стока.
@@ -566,6 +570,7 @@ patches/4.14/0019-stable-4.14.180-336-backport-part2-bluetooth-signalfd.patch # 
 patches/4.14/0020-stable-4.14.180-336-backport-part3.patch # бэкпорт stable 4.14.180→336, часть 3: af_netlink, rtnetlink, sch_qfq/fq_codel, seccomp, ipc/shm, fib_frontend/fib_rules
 patches/4.14/0021-stable-4.14.180-336-backport-part4-af-packet.patch # бэкпорт stable 4.14.180→336, часть 4: AF_PACKET + packet/internal.h, diag.c, packet_type.af_packet_net, skb_setup_tx_timestamp
 patches/4.14/0022-stable-4.14.180-336-backport-part5-ext4-xattr.patch # бэкпорт stable 4.14.180→336, часть 5: ext4 xattr (xattr.c/xattr.h/acl.h + I_DATA_SEM_EA)
+patches/4.14/0023-stable-4.14.180-336-backport-part6-ext4.patch # бэкпорт stable 4.14.180→336, часть 6: ext4 (block_validity+rename ext4_inode_block_valid, extents, mballoc, inline, ioctl, ialloc, resize, migrate, dir, file, fsync, fsmap, extents_status, ext4.h)
 extras/99-titan-tunables.sh               # runtime-тюнинги (устарело: заменено модулем titan-tune/)
 titan-tune/                               # KernelSU-модуль TitanTune: тюнинги + Rust-APK отключения троттлинга (см. titan-tune/README.md)
 dist/                                     # артефакты (в .gitignore)
