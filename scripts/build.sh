@@ -521,6 +521,22 @@ apply_build_fixes() {
       warn "stable backport part 6 patch did not apply cleanly on $KERNEL_SHA (continuing)"
     fi
   )
+  # Backport part 7 from stable 4.14.180 -> 4.14.336 (SCTP):
+  #   include/net/sctp/{constants,sctp,structs}.h + net/sctp/{associola,auth,
+  #   bind_addr,endpointola,input,ipv6,protocol,sctp_diag,sm_make_chunk,
+  #   sm_sideeffect,sm_statefuns,socket,transport}.c
+  # The 4.14.239-240 (bool from_addr_param) and 4.14.247-248 (asconf length
+  # check) hunks are already present in the OPlus H.40 tree and were skipped.
+  log "Applying stable 4.14.180->336 backport part 7 (0024: sctp)"
+  (
+    cd "$KERNEL_SRC"
+    if ! patch -p1 --fuzz=0 --forward --batch < "$ROOT_DIR/patches/4.14/0024-stable-4.14.180-336-backport-part7-sctp.patch"; then
+      if [ "$strict" = 1 ]; then
+        die "stable backport part 7 patch failed on $KERNEL_SHA"
+      fi
+      warn "stable backport part 7 patch did not apply cleanly on $KERNEL_SHA (continuing)"
+    fi
+  )
   # GNU patch refuses to patch through the kernel symlink
   # drivers/input/touchscreen/oplus_touchscreen -> vendor/..., so the vendor
   # touchpanel fixes are applied to the real vendor path instead.

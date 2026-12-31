@@ -925,3 +925,22 @@ APK v1.1 установлен, приложение открывается и п
 `super.c` (1 из 11: error-path recovery), `page-io.c` (1 из 2: bounce page
 refactor). Причина отказов — OPlus-правки и отсутствующие в 4.14.180 макросы
 (`I_DIRTY_INODE` из более позднего stable).
+
+### 11.7. Бэкпорт stable — часть 7 (патч 0024: SCTP)
+16 файлов, 32.9 КБ; dry-run `--fuzz=0` на дереве OPlus — OK; пересечений с
+предыдущими патчами нет:
+- `include/net/sctp/{constants,sctp,structs}.h`: `SCTP_ADDR*_ALLOWED/PEERSUPP`
+  (битовые флаги), `sctp_transport_traverse_process` (переименование
+  `sctp_for_each_transport`, все вызывающие в `socket.c`/`sctp_diag.c`),
+  `int sctp_endpoint_hold()`, `struct sctp_endpoint.rcu`;
+- `net/sctp/{associola,auth,bind_addr,endpointola,input,ipv6,protocol,
+  sctp_diag,sm_make_chunk,sm_sideeffect,sm_statefuns,socket,transport}.c`:
+  фиксы SCTP (use-after-free/refcount, обработка параметров INIT/ASCONF,
+  длины чанков, diag, socket options, ipv6/v4 bind и т.д.).
+- **Пропущены как уже присутствующие в OPlus H.40**: `4.14.239-240`
+  (`bool from_addr_param` + проверки длины в `bind_addr/input/ipv6/protocol/
+  sm_make_chunk/structs.h`) и `4.14.247-248` (`asconf` length check в
+  `input.c`, SET_PRIMARY в `sm_make_chunk.c`) — в дереве OPlus они уже есть
+  (проверено по `bool sctp_v6_from_addr_param`/`sctp_v4_from_addr_param`,
+  проверкам `param_hdr.length` и `ntohs(ch->length) < sizeof(*asconf)+...`).
+  Все 16 файлов после пропуска этих двух секций применились с `--fuzz=0`.
