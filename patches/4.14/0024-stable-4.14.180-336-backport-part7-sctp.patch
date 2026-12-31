@@ -234,26 +234,6 @@
  		return NULL;
  
  	return __sctp_lookup_association(net, laddr, &paddr, transportp);
---- a/net/sctp/ipv6.c
-+++ b/net/sctp/ipv6.c
-@@ -271,7 +271,7 @@
- 	final_p = fl6_update_dst(fl6, rcu_dereference(np->opt), &final);
- 	rcu_read_unlock();
- 
--	dst = ip6_dst_lookup_flow(sk, fl6, final_p);
-+	dst = ip6_dst_lookup_flow(sock_net(sk), sk, fl6, final_p);
- 	if (!asoc || saddr) {
- 		t->dst = dst;
- 		memcpy(fl, &_fl, sizeof(_fl));
-@@ -329,7 +329,7 @@
- 		fl6->saddr = laddr->a.v6.sin6_addr;
- 		fl6->fl6_sport = laddr->a.v6.sin6_port;
- 		final_p = fl6_update_dst(fl6, rcu_dereference(np->opt), &final);
--		bdst = ip6_dst_lookup_flow(sk, fl6, final_p);
-+		bdst = ip6_dst_lookup_flow(sock_net(sk), sk, fl6, final_p);
- 
- 		if (IS_ERR(bdst))
- 			continue;
 --- a/net/sctp/protocol.c
 +++ b/net/sctp/protocol.c
 @@ -213,7 +213,8 @@
@@ -992,52 +972,6 @@
  	newsk->sk_family = sk->sk_family;
  	newsk->sk_protocol = IPPROTO_SCTP;
  	newsk->sk_backlog_rcv = sk->sk_prot->backlog_rcv;
-@@ -8222,6 +8231,8 @@
- 	 */
- 	sctp_bind_addr_dup(&newsp->ep->base.bind_addr,
- 				&oldsp->ep->base.bind_addr, GFP_KERNEL);
-+
-+	sctp_auto_asconf_init(newsp);
- 
- 	/* Move any messages in the old socket's receive queue that are for the
- 	 * peeled off association to the new socket's receive queue.
-@@ -8345,11 +8356,20 @@
- 
- #if IS_ENABLED(CONFIG_IPV6)
- 
--#include <net/transp_v6.h>
--static void sctp_v6_destroy_sock(struct sock *sk)
--{
--	sctp_destroy_sock(sk);
--	inet6_destroy_sock(sk);
-+static void sctp_v6_destruct_sock(struct sock *sk)
-+{
-+	sctp_destruct_common(sk);
-+	inet6_sock_destruct(sk);
-+}
-+
-+static int sctp_v6_init_sock(struct sock *sk)
-+{
-+	int ret = sctp_init_sock(sk);
-+
-+	if (!ret)
-+		sk->sk_destruct = sctp_v6_destruct_sock;
-+
-+	return ret;
- }
- 
- struct proto sctpv6_prot = {
-@@ -8359,8 +8379,8 @@
- 	.disconnect	= sctp_disconnect,
- 	.accept		= sctp_accept,
- 	.ioctl		= sctp_ioctl,
--	.init		= sctp_init_sock,
--	.destroy	= sctp_v6_destroy_sock,
-+	.init		= sctp_v6_init_sock,
-+	.destroy	= sctp_destroy_sock,
- 	.shutdown	= sctp_shutdown,
- 	.setsockopt	= sctp_setsockopt,
- 	.getsockopt	= sctp_getsockopt,
 --- a/net/sctp/transport.c
 +++ b/net/sctp/transport.c
 @@ -151,7 +151,7 @@

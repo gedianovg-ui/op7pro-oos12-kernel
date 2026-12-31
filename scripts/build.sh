@@ -523,10 +523,12 @@ apply_build_fixes() {
   )
   # Backport part 7 from stable 4.14.180 -> 4.14.336 (SCTP):
   #   include/net/sctp/{constants,sctp,structs}.h + net/sctp/{associola,auth,
-  #   bind_addr,endpointola,input,ipv6,protocol,sctp_diag,sm_make_chunk,
+  #   bind_addr,endpointola,input,protocol,sctp_diag,sm_make_chunk,
   #   sm_sideeffect,sm_statefuns,socket,transport}.c
-  # The 4.14.239-240 (bool from_addr_param) and 4.14.247-248 (asconf length
-  # check) hunks are already present in the OPlus H.40 tree and were skipped.
+  # Skipped: 4.14.239-240 (bool from_addr_param) and 4.14.247-248 (asconf
+  # length check) are already in the OPlus H.40 tree; sctp/ipv6.c
+  # ip6_dst_lookup_flow 4-arg hunks and socket.c inet6_sock_destruct hunk need
+  # the IPv6 group backport (part 8+) and are deferred.
   log "Applying stable 4.14.180->336 backport part 7 (0024: sctp)"
   (
     cd "$KERNEL_SRC"

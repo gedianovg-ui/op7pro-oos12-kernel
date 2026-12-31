@@ -944,3 +944,19 @@ refactor). Причина отказов — OPlus-правки и отсутс�
   (проверено по `bool sctp_v6_from_addr_param`/`sctp_v4_from_addr_param`,
   проверкам `param_hdr.length` и `ntohs(ch->length) < sizeof(*asconf)+...`).
   Все 16 файлов после пропуска этих двух секций применились с `--fuzz=0`.
+
+### 11.7.1. run50: ошибки сборки SCTP и исправление 0024
+run50 упал на двух местах:
+- `net/sctp/socket.c:8362`: `implicit declaration of function 'inet6_sock_destruct'`
+  — ханк `sctp_v6_destruct_sock`/`sctp_v6_init_sock` из stable требует
+  `inet6_sock_destruct()` из IPv6-бэкпорта (`include/net/ipv6.h` + `af_inet6.c`),
+  который ещё не применён;
+- `net/sctp/ipv6.c:274/332`: `too many arguments to function call, expected 3,
+  have 4` — два ханка меняют `ip6_dst_lookup_flow(sk, fl6, final_p)` на
+  4-аргументную сигнатуру из IPv6-рефакторинга (`include/net/ipv6.h`).
+**Исправлено:** из `0024` убраны секция `net/sctp/ipv6.c` целиком и последние
+два ханка `socket.c` (`sctp_v6_destruct_sock`/`sctp_v6_init_sock` и
+`prot.init/.destroy`); остались 15 файлов (31.1 КБ), `--fuzz=0` dry-run OK,
+`inet6_sock_destruct`/4-арг. вызовов в патче нет, старый
+`sctp_v6_destroy_sock` с `inet6_destroy_sock` сохранён. Эти ханки войдут в
+IPv6-часть. Следующая сборка — **run51**.
