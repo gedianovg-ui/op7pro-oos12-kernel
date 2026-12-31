@@ -998,3 +998,14 @@ IPv6-часть. Следующая сборка — **run51**.
   `4.14.200-201`), `fs/file_table.c` (не лёг `4.14.256-257`).
 Отложено также: `fs/ext4/namei.c` (7 секций) и `inode.c` `I_DIRTY_INODE`
 (нужен 4.14.217-218 `fs.h`+`fs-writeback.c`).
+
+### 11.9.1. run53: ошибки сборки fs-батча и исправление 0026
+run53 упал на двух файлах:
+- `fs/select.c:1011/1044`: `implicit declaration of function 'set_restart_fn'`
+  — хелпер из stable-серии `restart_block`/`thread_info`, в OPlus базе его нет;
+- `fs/file.c:713/726`: `implicit declaration of 'get_file_rcu_many'` и
+  `'fput_many'` — хелперы из `fs/file_table.c`/`include/linux/fs.h`
+  (патч `4.14.256-257`, который на OPlus не лёг).
+**Исправлено:** `fs/select.c` и `fs/file.c` убраны из `0026`; осталось
+12 файлов (13.8 КБ), dry-run `--fuzz=0` OK, `set_restart_fn`/`fput_many`/
+`get_file_rcu_many` в патче отсутствуют. Следующая сборка — **run54**.

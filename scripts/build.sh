@@ -560,12 +560,15 @@ apply_build_fixes() {
   )
   # Backport part 9: core fs fixes from stable 4.14.180 -> 4.14.336
   #   fs/aio.c, attr.c, binfmt_elf.c, binfmt_misc.c, buffer.c, coredump.c,
-  #   direct-io.c, file.c, inode.c, libfs.c, pipe.c, pnode.c, select.c, xattr.c
+  #   direct-io.c, inode.c, libfs.c, pipe.c, pnode.c, xattr.c
   # Excluded because SUSFS patches 0008/0009 touch the same files:
   #   fs/exec.c, namei.c, readdir.c, stat.c, statfs.c, super.c
-  # Excluded because hunks did not apply with --fuzz=0:
+  # Excluded because hunks did not apply with --fuzz=0 or need helpers from
+  # other stable patches not yet backported:
   #   fs/block_dev.c (4.14.185-186), fs/eventpoll.c (4.14.200-201),
-  #   fs/file_table.c (4.14.256-257)
+  #   fs/file_table.c (4.14.256-257), fs/file.c (needs fput_many/
+  #   get_file_rcu_many from file_table/fs.h), fs/select.c (needs
+  #   set_restart_fn from restart_block/thread_info stable changes)
   log "Applying stable 4.14.180->336 backport part 9 (0026: fs)"
   (
     cd "$KERNEL_SRC"
